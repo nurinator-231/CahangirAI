@@ -10,7 +10,9 @@ Push semantics for one item (incoming = client's copy, server = current row):
   * identical content           -> no-op (duplicate push / retry after network loss).
   * otherwise (concurrent edit) -> conflict. Winner = newer updated_at (tie: server).
     Protected flags (event.confirmed, plan_block.locked) are never cleared by a
-    concurrent edit. The losing version is preserved in sync_conflicts.
+    concurrent edit; deletion wins over a concurrent edit; a completed task / done
+    reminder stays completed (the other changes of the edit are merged). The losing
+    version is always preserved in sync_conflicts.
 Legacy clients (no base_rev) keep v1 last-write-wins (>=) semantics.
 Deletion is a tombstone (deleted=1) and follows exactly the same rules.
 """
@@ -116,15 +118,35 @@ def apply_push_item(conn, entity: str, raw: Dict[str, Any], device_id: str) -> T
     reason = "newer_edit_wins"
     incoming_wins = item["updated_at"] > existing["updated_at"]
     pf = spec.protect_flag
+    if existing.get("deleted") and not item.get("deleted"):
+        # Deletion wins over a concurrent edit: a deleted/cancelled item (e.g. a reminder)
+        # must not reappear. The edit is preserved in sync_conflicts and can be restored.
+        _record_conflict(conn, entity, item["id"], device_id, "server", existing, item, "deletion_wins")
+        return "kept_server", existing["server_rev"], {"entity": entity, "id": item["id"], "winner": "server", "reason": "deletion_wins"}
     if pf and existing.get(pf) == 1 and item.get(pf) == 0 and not item.get("deleted"):
         incoming_wins = False
         reason = f"protected_{pf}"
     if incoming_wins:
-        _record_conflict(conn, entity, item["id"], device_id, "client", item, existing, reason)
-        rev = _write_row(conn, entity, item, device_id)
-        return "applied", rev, {"entity": entity, "id": item["id"], "winner": "client", "reason": reason}
+        merged = dict(item)
+        # Completion wins: a concurrent edit made without seeing the completion keeps its
+        # other changes but cannot silently re-open the task / re-arm a done reminder.
+        sticky = STICKY.get(entity)
+        if sticky and existing.get(sticky[0]) == sticky[1] and item.get(sticky[0]) != sticky[1] and not item.get("deleted"):
+            for f in sticky[2]:
+                merged[f] = existing.get(f)
+            reason = "completion_wins"
+        _record_conflict(conn, entity, item["id"], device_id, "merged" if reason == "completion_wins" else "client", merged, existing, reason)
+        rev = _write_row(conn, entity, merged, device_id)
+        return "applied" if reason != "completion_wins" else "merged", rev, {"entity": entity, "id": item["id"], "winner": "merged" if reason == "completion_wins" else "client", "reason": reason}
     _record_conflict(conn, entity, item["id"], device_id, "server", existing, item, reason)
     return "kept_server", existing["server_rev"], {"entity": entity, "id": item["id"], "winner": "server", "reason": reason}
+
+
+# (field, value, fields to keep from the server copy) — see "Completion wins" above.
+STICKY = {
+    "tasks": ("status", "done", ("status", "completed_at")),
+    "reminders": ("done", 1, ("done", "snooze")),
+}
 
 
 def server_write(conn, entity: str, raw: Dict[str, Any], device_id: str, partial: bool = False) -> Dict[str, Any]:

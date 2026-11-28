@@ -18,6 +18,45 @@ Loaded by systemd (`EnvironmentFile=`). Owned by root, mode 600. **Never commit 
 
 After editing: `sudo systemctl restart cahangir-backend`.
 
+### Google Workspace (optional — see [GOOGLE.md](GOOGLE.md))
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CAHANGIR_GOOGLE_CLIENT_ID`, `CAHANGIR_GOOGLE_CLIENT_SECRET` | *(empty = off)* | OAuth client of type *Desktop app* from your own Google Cloud project. |
+| `CAHANGIR_GOOGLE_REDIRECT_URI` | `http://127.0.0.1:8765/oauth2callback` | Loopback redirect; you paste the resulting URL into the app. |
+| `CAHANGIR_GOOGLE_CALENDAR_POLL_MINUTES` | `3` | Incremental Calendar sync interval (fallback even with push). |
+| `CAHANGIR_GOOGLE_GMAIL_POLL_MINUTES` | `5` | Gmail history reconciliation interval. |
+| `CAHANGIR_GOOGLE_PUBSUB_TOPIC`, `CAHANGIR_GOOGLE_PUBSUB_SUBSCRIPTION` | *(empty)* | Gmail push via a Pub/Sub **pull** subscription (outbound only). |
+| `CAHANGIR_GOOGLE_PUBSUB_PULL_SECONDS` | `30` | Pull interval. |
+| `CAHANGIR_GOOGLE_WEBHOOK_URL` | *(empty)* | Public HTTPS relay URL for Calendar push channels. |
+| `CAHANGIR_GOOGLE_PAST_DAYS` | `30` | Older single events are not imported. |
+| `CAHANGIR_SECRET_KEY_FILE` | `data/secret.key` | Fernet key for tokens at rest (generated, mode 600). Keep it with your backups if you want restored tokens to work. |
+
+### Ingestion and speech-to-text
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CAHANGIR_INGEST_MAX_TXT_BYTES` | 512 KiB | TXT upload limit. |
+| `CAHANGIR_INGEST_MAX_AUDIO_BYTES` / `_SECONDS` | 25 MiB / 1800 s | Audio limits. |
+| `CAHANGIR_STT_BACKEND` | `none` | `none`, `faster_whisper` or `whisper_cpp`. |
+| `CAHANGIR_STT_MODEL` | `base` | faster-whisper model name, or path to a whisper.cpp ggml model. |
+| `CAHANGIR_STT_WHISPER_CPP_BIN` | `whisper-cli` | whisper.cpp binary. |
+| `CAHANGIR_STT_LANGUAGE` / `CAHANGIR_STT_THREADS` | `az` / `2` | Language hint, CPU threads. |
+
+Requirements: `sudo apt install ffmpeg` for any audio. **faster-whisper**: `pip install faster-whisper` in the venv
+(~200 MB incl. CTranslate2; model `base` ≈ 150 MB downloaded once; needs a CPU with AVX — the Atom D525 has none, so on
+that server use whisper.cpp). **whisper.cpp**: build with `cmake -B build -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF && cmake --build build -j2`,
+download `ggml-base.bin` (≈ 142 MB) or `ggml-small.bin` (≈ 466 MB, better Azerbaijani), set `CAHANGIR_STT_BACKEND=whisper_cpp`.
+The model is loaded per request and released afterwards: nothing stays in RAM. On a D525 expect several times real-time
+with `base`; transcribing on the Windows PC's server is not supported in this release. Without an engine, audio uploads are
+refused with the exact missing dependency; the Android app's live voice input (device speech recognition) is unaffected.
+
+### Planner preferences (synced `preferences` entity)
+
+`apply_calibration` (true) — schedule with learned durations; `learning_reset_at` (ms) — ignore execution history before
+this time. Working hours stay a per-device setting as before. All engine defaults (capacity 480 min/day, 240 min demanding
+work, 90-min sessions, 10-min breaks, focus window off, sleep 23:00–07:00) are in `DEFAULT_PREFS`/`INTEL_DEFAULTS`.
+
 ## AI router
 
 AI is optional. The planner, reminders, sync, clipboard and file transfer never depend on it; when no provider is available the apps say so and use built-in rules.

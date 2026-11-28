@@ -1,22 +1,48 @@
 # Testing
 
-## Automated tests (all run in CI-like Linux environment for this release)
+## Automated tests (Linux build environment, release 1.1)
 
-| Suite | Command | Result for 1.0.0 |
+| Suite | Command | Result |
 |---|---|---|
-| Backend API, auth, sync, conflicts, migration, backup/restore, AI router | `cd backend && python -m pytest -q tests` | **39 passed** |
-| Shared planner (NLU + scheduler, EN/AZ) | `TZ=Asia/Baku node --test shared/planner/planner.test.js` | **27 passed** |
-| Windows app — Rust unit (storage migration, reminders, P2P auth, filename sanitizing) | `cd desktop/src-tauri && cargo test --lib` | **9 passed** |
+| Backend: API, auth, sync incl. v3 entities/old-client compatibility/completion-wins/deletion-wins, migrations v1→v3 and v2→v3, backup/restore, AI router, **Google** (fake Google), email extraction, TXT/audio ingestion | `cd backend && python -m pytest -q tests` | **81 passed** |
+| Shared engine (NLU, scheduler, intelligence, operation builders) | `TZ=Asia/Baku node --test shared/planner/*.test.js` | **56 passed** |
+| Same + DST transitions | `TZ=America/New_York node --test shared/planner/*.test.js` | **57 passed** |
+| Windows app — Rust unit (incl. v2→v3 migration, server-API allow-list) | `cd desktop/src-tauri && cargo test --lib` | **11 passed**, clippy 0 warnings |
 | Windows app — type check / production build | `cd desktop && npx tsc --noEmit && npm run build` | pass |
-| Windows app — `cargo clippy` | | 0 warnings |
-| Android — JVM unit (reminder rules incl. DST, P2P auth vector shared with Windows, schema drift vs backend) | `./gradlew :app:testDebugUnitTest` | **9 passed** |
-| Android lint | `./gradlew :app:lintDebug` | 0 errors |
-| **Cross-component integration** (live FastAPI + Rust sync/P2P engine + Kotlin sync engine) | `scripts/integration-test.sh` | **pass** |
+| Android — JVM unit (schema drift vs backend v3, reminders, P2P, sync protocol) | `./gradlew :app:testDebugUnitTest` | **10 passed**; `assembleDebug` ok; lint 0 errors |
+| Cross-component sync (live backend + Rust engine + Kotlin engine) | `scripts/integration-test.sh` | pass |
+| Both UIs headless vs live backend | `node scripts/ui-e2e.js` | **19 checks passed** |
 
-The integration script starts a throw-away backend and runs:
+### Failure / recovery scenarios and where they are proven
 
-* **Rust (Windows engine)** — two devices: create on A → appears on B; edit on B → appears on A without conflict; B offline (server unreachable) → change stays queued → reconnect → delivered; concurrent edits → deterministic resolution, both converge, conflict logged; tombstone deletion propagates; clipboard via server; authenticated P2P ping; **wrong key rejected**; 2.5 MB file in 3 chunks with a path-traversal filename → saved inside the download folder only, bytes identical, SHA-256 verified by sender and receiver; cancel leaves no partial file; clipboard push + duplicate suppressed; device revocation rotates the P2P key and the revoked device is rejected.
-* **Kotlin (Android engine)** — phone creates task + recurring reminder → other device receives; other device edits → phone receives; tombstone; revoked device gets HTTP 403.
+| # | Scenario | Test |
+|---|---|---|
+| 1 | Duplicate task submitted twice | `intelligence.test.js` duplicates/idempotent; `test_ingest.py` idempotent sources |
+| 2 | Conflicting deadlines / 5 impossible workload / 30 schedule impossible after new commitment | `intelligence.test.js` conflict detection, "schedule becoming impossible" |
+| 3 | Missing task duration | "never invents…", "insufficient history", `needs_estimate` |
+| 4 | Ambiguous date / 12 incorrectly recognised date | ingestion tests (`gələn həftə`, past/assumed dates); `test_email_extract.py` ambiguous dd.mm |
+| 6 | New urgent task/commitment | "new urgent commitment: only clashing sessions move" |
+| 7 | Rescheduled class / 8 cancelled event | "rescheduled class (event moved) and cancelled event"; `test_google.py` moved/deleted |
+| 9 | Task taking longer / 10 missed task | overrun, missed-session and estimate-raised replan tests |
+| 11 | MP3 transcription failure / 13 invalid TXT | `test_ingest.py` (engine unavailable, no speech, corrupt audio, binary/oversized TXT) |
+| 14 | Phone offline / 15 backend unavailable / 17 Windows offline / 19 interrupted sync | integration test (offline queue, reconnect, retried pushes are no-ops) |
+| 18 | Simultaneous edits on two devices | `test_sync.py` conflicts, completion-wins, deletion-wins; `test_google.py` concurrent changes |
+| 20 | Duplicate notification prevention | deterministic reminder ids (`eventReminders`, plan ops) |
+| 21 | Time-zone change / 22 DST | DST test (America/New_York); Android/Rust reminder DST tests |
+| 23 | Recurring event exception | "recurring event exceptions"; `test_google.py` recurring |
+| 24 | Task/event crossing midnight | "event crossing midnight" |
+| 25 | Migration / 26 backup restoration | `test_migration_backup.py` |
+| 27 | Learning from repeated errors / 28 insufficient history / 29 user correction | calibration tests (outliers, shrinkage, reset, opt-out, exclusion) |
+| 16 | Phone reboot | not automatable here — manual step 5 below |
+
+Google acceptance tests 1–16 (new/changed/deleted/recurring events, appointment vs informational mail, invitation
+already in the calendar, verified cancellation, lost Gmail/Calendar push recovered, token expiry, revocation, invalid sync
+token, concurrent changes, planner recalculation notice, no unauthorized writes): `backend/tests/test_google.py`, run
+against `tests/fake_google.py` (models sync tokens/410, ETags/412, history/404, 401/invalid_grant, 429/5xx/quota).
+
+**Not verified in this environment:** real Google accounts (no credentials here — use the 10-minute check below), real
+speech-to-text (faster-whisper installs, but its model download is blocked by the build sandbox's network policy),
+physical Android/Windows devices.
 
 ### End-to-end UI checks (headless Chromium)
 
@@ -26,6 +52,16 @@ The integration script starts a throw-away backend and runs:
 ### Real desktop binary (Linux build under Xvfb, live backend)
 
 The actual Tauri app was started headless twice: it created and migrated its database, rendered the UI with the production CSP, accepted pairing data, opened the P2P port (unsigned request → HTTP 401), **fired a due reminder from the Rust engine** while running, pulled a task created by another device through the **background sync loop**, pushed its local reminder, reported its P2P address, and fetched the mesh key.
+
+### Google — 10-minute check with a real account
+
+1. Configure the OAuth client (GOOGLE.md), connect from *Assistant → Google*. Status shows your e-mail and "poll every 3 min".
+2. Create an event in Google Calendar for tomorrow → within 3 min (or *Sync now*) it is in the planner's Today/Week view.
+3. Move it so it overlaps a planned session → the Inbox shows a *calendar_change* notice → *Re-plan* moves only that session.
+4. Delete it in Google → disappears from Cahangir; its reminder does not fire.
+5. Send yourself "Görüş 3 dekabr saat 15:00-da təsdiq edildi" → a pending *event* proposal appears; a newsletter with a date does not.
+6. Forward a Google Calendar invitation for an event already in your calendar → recognised (no proposal in the Inbox).
+7. Remove Cahangir at myaccount.google.com → permissions → next sync shows *revoked*; reconnect works.
 
 ## What could not be verified here (needs physical devices)
 

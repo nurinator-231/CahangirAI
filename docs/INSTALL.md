@@ -1,4 +1,4 @@
-# Installing Cahangir 1.0.0
+# Installing Cahangir 1.1
 
 Three parts work together:
 
@@ -27,14 +27,14 @@ The script is safe to re-run for upgrades:
 1. If `/opt/cahangir-backend/data/cahangir.db` exists it first writes `backups/pre_upgrade_<time>.db`.
 2. Replaces only the code in `/opt/cahangir-backend/app` (never `data/` or `backups/`).
 3. Creates/updates the virtualenv, the systemd unit and `/etc/cahangir/cahangir.env` (mode 600, only created if missing).
-4. On first start after an upgrade the database is migrated to schema v2. The migration is additive and is preceded by an automatic `backups/pre_migration_v1_to_v2_<time>.db`.
+4. On first start after an upgrade the database is migrated to the current schema (v3 in 1.1). Migrations are additive (new tables and new nullable/defaulted columns only) and are preceded by an automatic `backups/pre_migration_v<old>_to_v3_<time>.db`.
 5. Prints the **admin pairing token** (also in `/opt/cahangir-backend/data/admin_token.txt`, mode 600).
 
 Check it:
 
 ```bash
 systemctl status cahangir-backend
-curl http://127.0.0.1:8000/api/health      # {"status":"healthy","version":"4.0.0","schema_version":2,...}
+curl http://127.0.0.1:8000/api/health      # {"status":"healthy","version":"4.1.0","schema_version":3,...}
 ```
 
 **Recommended hardening:** bind the API only to the Tailscale address. Edit `/etc/cahangir/cahangir.env`:
@@ -46,9 +46,30 @@ then `sudo systemctl restart cahangir-backend`.
 
 **AI (optional):** see [CONFIGURATION.md](CONFIGURATION.md#ai-router). Without keys everything except free-form AI chat/AI parsing works; the planner falls back to its built-in rules.
 
+### Upgrading a 1.0 server to 1.1 safely
+
+1. Before: `curl http://127.0.0.1:8000/api/health` (note `schema_version: 2`) and make a manual backup
+   (`python -m app.backup create`, see below). Copy `/opt/cahangir-backend/backups/` off the machine if you like.
+2. `git pull && cd backend && sudo bash setup_debian.sh` — installs the two new Python packages (`cryptography`,
+   `tzdata`; on Debian `python3-cryptography` is also fine), keeps `data/` and `backups/`.
+3. After: health shows `schema_version: 3`, `version: 4.1.0`; `journalctl -u cahangir-backend -n 50` shows the
+   pre-migration backup path. Existing 1.0 apps keep syncing (they do not see the new features; their edits can no
+   longer reset new fields). Update the apps afterwards.
+4. Optional: Google (GOOGLE.md), speech-to-text (`sudo apt install ffmpeg` + an engine, CONFIGURATION.md).
+
+**Rollback:** `sudo systemctl stop cahangir-backend`; check out the previous release (`git checkout <1.0 tag/commit>`)
+and run `setup_debian.sh`; then restore the pre-migration copy:
+`cd /opt/cahangir-backend && sudo -u <user> venv/bin/python -m app.backup restore backups/pre_migration_v2_to_v3_<time>.db`
+(the current database is saved first). Changes made after the upgrade are lost by a rollback; devices push their
+unsynced local changes again on the next sync. Because the v3 migration is purely additive, the 1.0 server can also run
+on the v3 database directly (it ignores the new tables/columns) if you prefer not to restore.
+
 **Backups:** an automatic consistent backup is made every 24 h (14 kept) in `/opt/cahangir-backend/backups/`. Manual: `sudo -u <user> /opt/cahangir-backend/venv/bin/python -m app.backup create` (run from `/opt/cahangir-backend`). Restore: stop the service, then `python -m app.backup restore <file>` — the current database is saved first, so a restore can be undone.
 
 ---
+
+Data at rest: `data/cahangir.db` (all synced data, Google sync state), `data/admin_token.txt`, `data/secret.key`
+(encrypts Google tokens; not included in backups — without it a restored server just asks you to reconnect Google).
 
 ## 2. Windows app
 

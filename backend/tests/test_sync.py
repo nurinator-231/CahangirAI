@@ -210,3 +210,31 @@ def test_v3_entities_sync(client, make_device):
     bad = dict(prop, id="prp_bad", kind="nonsense")
     r = sync(client, ha, a, 0, proposals=[bad])
     assert r["rejected"] and r["rejected"][0]["id"] == "prp_bad"
+
+
+def test_concurrent_edit_cannot_revert_completion_or_resurrect_deletion(client, make_device):
+    a, ha = make_device("phoneA")
+    b, hb = make_device("pcB")
+    r = sync(client, ha, a, 0, tasks=[task("t_cw", "Report", 1000)])
+    rev = r["acks"]["tasks"]["t_cw"]
+    # A completes the task; B (offline, never saw it) edits the title later.
+    sync(client, ha, a, rev, tasks=[task("t_cw", "Report", 2000, status="done", completed_at=2000, base_rev=rev)])
+    rb = sync(client, hb, b, rev, tasks=[task("t_cw", "Report (final)", 3000, status="todo", base_rev=rev)])
+    assert rb["conflicts"][0]["reason"] == "completion_wins"
+    row = client.get("/api/tasks/t_cw", headers=ha).json()
+    assert row["status"] == "done" and row["completed_at"] == 2000 and row["title"] == "Report (final)"
+    # B receives the merged row back, so both devices converge.
+    assert [x["status"] for x in rb["delta"]["tasks"] if x["id"] == "t_cw"] == ["done"]
+    # An explicit re-open made on top of the completed version is a normal edit.
+    cur = row["server_rev"]
+    sync(client, hb, b, cur, tasks=[task("t_cw", "Report (final)", 4000, status="todo", base_rev=cur)])
+    assert client.get("/api/tasks/t_cw", headers=ha).json()["status"] == "todo"
+    # Deleted reminder + concurrent edit -> stays deleted, edit kept in the conflict log.
+    rr = sync(client, ha, a, 0, reminders=[{"id": "r_cw", "text": "Call", "due": 5, "created_at": 1, "updated_at": 1}])
+    rrev = rr["acks"]["reminders"]["r_cw"]
+    sync(client, ha, a, rrev, reminders=[{"id": "r_cw", "text": "Call", "due": 5, "created_at": 1, "updated_at": 2, "deleted": 1, "base_rev": rrev}])
+    rb2 = sync(client, hb, b, rrev, reminders=[{"id": "r_cw", "text": "Call mum", "due": 9, "created_at": 1, "updated_at": 3, "base_rev": rrev}])
+    assert rb2["conflicts"][0]["reason"] == "deletion_wins"
+    assert client.get("/api/reminders/r_cw", headers=ha).json()["deleted"] == 1
+    confl = client.get("/api/sync/conflicts", headers=ha).json()
+    assert any(c["entity_id"] == "r_cw" and c["discarded"]["text"] == "Call mum" for c in confl)

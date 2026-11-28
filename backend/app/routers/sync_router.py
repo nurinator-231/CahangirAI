@@ -47,7 +47,7 @@ def bidirectional_sync(req: SyncPushRequest, device_id: str = Depends(verify_dev
                     rejected.append({"entity": entity, "id": str(raw.get("id", "")), "error": str(e)})
                     continue
                 item_id = str(raw.get("id"))
-                if status == "applied":
+                if status in ("applied", "merged"):
                     applied[entity] += 1
                 if status in ("applied", "noop"):
                     accepted_ids[entity].add(item_id)
