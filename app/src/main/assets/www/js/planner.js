@@ -6,9 +6,13 @@
  * it into the Android assets and a test fails if the copies ever differ.
  *
  * Entity shapes match the synchronized database columns:
- *   task  {id,title,description,category,priority,deadline,estimated_minutes,status,completed_at}
- *   event {id,title,start_at,end_at,all_day,recurrence,confirmed}
+ *   task  {id,title,description,category,priority,deadline,estimated_minutes,status,completed_at,
+ *          difficulty,parent_id,depends_on,splittable,focus_required,prep_minutes,estimate_source}
+ *   event {id,title,start_at,end_at,all_day,recurrence,confirmed,status,recurring_event_id,
+ *          original_start,prep_minutes,travel_minutes,external_source}
  *   block {id,task_id,start_at,end_at,status,locked,reason}
+ * Higher-level reasoning (task analysis, estimation, priorities, availability, conflicts,
+ * targeted rescheduling, learning) lives in intelligence.js, which builds on this file.
  * All times are epoch milliseconds; calendar arithmetic uses the device's local zone.
  */
 (function (root) {
@@ -30,7 +34,11 @@
     granularityMinutes: 15,
     deadlineReminderHours: [24, 2],
     blockReminderMinutes: 10,
-    eventReminderMinutes: 15
+    eventReminderMinutes: 15,
+    maxWorkMinutesPerDay: 480,   // realistic daily capacity across all tasks
+    maxFocusMinutesPerDay: 240,  // cap for demanding (focus-required / difficulty >= 4) work per day
+    focusStart: null,            // optional preferred window for demanding work, e.g. '08:00'
+    focusEnd: null               // e.g. '12:00' (same-day preference only; never delays to a later day)
   };
 
   var PRIORITY_WEIGHT = { urgent: 3, high: 2, medium: 1, low: 0 };
@@ -442,25 +450,116 @@
     return ev.start_at + (prefs || DEFAULT_PREFS).defaultEventMinutes * MIN;
   }
 
-  /** Expands recurring events into concrete occurrences overlapping [from, to). */
+  /* RFC 5545 RRULE subset: FREQ=DAILY|WEEKLY|MONTHLY|YEARLY, INTERVAL, COUNT, UNTIL,
+   * BYDAY (incl. ordinals like 2TU / -1FR for MONTHLY), BYMONTHDAY. Occurrences keep the
+   * local wall-clock time of the first occurrence (DST-safe in the device's zone). */
+  var DAYCODES = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+  function parseRRule(str) {
+    var o = {};
+    String(str || '').replace(/^RRULE:/i, '').split(';').forEach(function (p) {
+      var kv = p.split('='); if (kv.length === 2) o[kv[0].trim().toUpperCase()] = kv[1].trim().toUpperCase();
+    });
+    return o;
+  }
+  function parseUntil(u) {
+    var m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(u || '');
+    if (!m) return null;
+    if (!m[4]) return new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59, 999).getTime();
+    if (m[7]) return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  }
+  function daysInMonth(y, mo) { return new Date(y, mo + 1, 0).getDate(); }
+  /** Occurrence start times (ms) of an RRULE in [from, to), at most `limit`. */
+  function rruleOccurrences(dtstart, rule, from, to, limit) {
+    var r = parseRRule(rule), freq = r.FREQ;
+    if (['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].indexOf(freq) < 0) return null;
+    var interval = Math.max(1, parseInt(r.INTERVAL || '1', 10) || 1);
+    var count = r.COUNT ? parseInt(r.COUNT, 10) : null;
+    var until = r.UNTIL ? parseUntil(r.UNTIL) : null;
+    var d0 = new Date(dtstart), h = d0.getHours(), mi = d0.getMinutes();
+    var byday = r.BYDAY ? r.BYDAY.split(',').map(function (x) {
+      var m = /^([+-]?\d{1,2})?(SU|MO|TU|WE|TH|FR|SA)$/.exec(x); return m ? { n: m[1] ? parseInt(m[1], 10) : 0, wd: DAYCODES[m[2]] } : null;
+    }).filter(Boolean) : null;
+    var bymd = r.BYMONTHDAY ? r.BYMONTHDAY.split(',').map(function (x) { return parseInt(x, 10); }).filter(function (x) { return x && Math.abs(x) <= 31; }) : null;
+    var out = [], n = 0, lim = limit || 1000;
+    for (var k = 0; k < 20000; k++) {
+      var days = [];
+      if (freq === 'DAILY') days.push(addDays(sod(dtstart), k * interval));
+      else if (freq === 'WEEKLY') {
+        var ws = addDays(sod(dtstart), -((d0.getDay() + 6) % 7) + k * 7 * interval); // Monday (WKST=MO)
+        (byday && byday.length ? byday : [{ n: 0, wd: d0.getDay() }]).forEach(function (b) { days.push(addDays(ws, (b.wd + 6) % 7)); });
+      } else if (freq === 'MONTHLY') {
+        var y = d0.getFullYear(), mo = d0.getMonth() + k * interval;
+        y += Math.floor(mo / 12); mo = ((mo % 12) + 12) % 12;
+        var dim = daysInMonth(y, mo);
+        if (byday && byday.length) {
+          byday.forEach(function (b) {
+            var all = [];
+            for (var dd = 1; dd <= dim; dd++) if (new Date(y, mo, dd).getDay() === b.wd) all.push(dd);
+            var pick = b.n === 0 ? all : [b.n > 0 ? all[b.n - 1] : all[all.length + b.n]];
+            pick.forEach(function (dd) { if (dd) days.push(new Date(y, mo, dd).getTime()); });
+          });
+        } else {
+          (bymd || [d0.getDate()]).forEach(function (md) {
+            var dd = md > 0 ? md : dim + md + 1;
+            if (dd >= 1 && dd <= dim) days.push(new Date(y, mo, dd).getTime());
+          });
+        }
+      } else { // YEARLY
+        var yy = d0.getFullYear() + k * interval;
+        if (d0.getDate() <= daysInMonth(yy, d0.getMonth())) days.push(new Date(yy, d0.getMonth(), d0.getDate()).getTime());
+      }
+      days = uniq(days).sort(function (a, b) { return a - b; });
+      for (var i = 0; i < days.length; i++) {
+        var ms = atTime(days[i], h, mi);
+        if (ms < dtstart) continue;
+        if (until != null && ms > until) return out;
+        if (count != null && n >= count) return out;
+        n++;
+        if (ms >= to) return out;
+        if (ms >= from) { out.push(ms); if (out.length >= lim) return out; }
+      }
+    }
+    return out;
+  }
+
+  /** Expands events into concrete occurrences overlapping [from, to).
+   *  Cancelled events are skipped. Exceptions (rows with recurring_event_id +
+   *  original_start) replace or cancel that one occurrence of their series. */
   function expandEvents(events, from, to, prefs) {
     var out = [];
-    (events || []).forEach(function (ev) {
-      if (!ev || ev.deleted) return;
+    var list = (events || []).filter(function (e) { return e && !e.deleted; });
+    var exceptions = {};
+    list.forEach(function (e) {
+      if (e.recurring_event_id && e.original_start != null) (exceptions[e.recurring_event_id] = exceptions[e.recurring_event_id] || {})[e.original_start] = e;
+    });
+    list.forEach(function (ev) {
+      if (ev.status === 'cancelled') return;
       var rec = parseRepeat(ev.recurrence);
       var len = eventEnd(ev, prefs) - ev.start_at;
       if (!rec) {
         if (ev.start_at < to && ev.start_at + len > from) out.push({ event: ev, start: ev.start_at, end: ev.start_at + len });
         return;
       }
-      var s = ev.start_at, guard = 0;
-      if (s < from - len) { var n = nextDue(s, rec, from - len); if (n != null) s = n; }
-      while (s < to && guard++ < 1000) {
-        if (s + len > from) out.push({ event: ev, start: s, end: s + len, recurring: true });
-        var nx = nextDue(s, rec, s);
-        if (nx == null || nx <= s) break;
-        s = nx;
+      var exc = exceptions[ev.id] || {};
+      var ex = {}; (rec.exdates || []).forEach(function (x) { ex[x] = 1; });
+      var starts;
+      if (rec.type === 'rrule') starts = rruleOccurrences(ev.start_at, rec.rrule, from - len, to, 2000) || [ev.start_at];
+      else {
+        starts = [];
+        var s = ev.start_at, guard = 0;
+        if (s < from - len) { var nx0 = nextDue(s, rec, from - len); if (nx0 != null) s = nx0; }
+        while (s < to && guard++ < 1000) {
+          starts.push(s);
+          var nx = nextDue(s, rec, s);
+          if (nx == null || nx <= s) break;
+          s = nx;
+        }
       }
+      starts.forEach(function (st) {
+        if (exc[st] || ex[st]) return; // replaced, moved or cancelled occurrence
+        if (st + len > from && st < to) out.push({ event: ev, start: st, end: st + len, recurring: true });
+      });
     });
     return out.sort(function (a, b) { return a.start - b.start; });
   }
@@ -506,10 +605,30 @@
   function blockId(taskId, start) { return 'blk_' + String(taskId).replace(/[^A-Za-z0-9_-]/g, '') + '_' + Math.round(start / MIN); }
   function overlaps(a, b) { return a.start < b.end && b.start < a.end; }
 
+  /** Demanding work: explicitly focus-required or difficulty 4-5. Capped per day. */
+  function isDemanding(t) { return !!(t && (t.focus_required == 1 || (t.difficulty != null && t.difficulty >= 4))); }
+  function depsOf(t) {
+    var d = t && t.depends_on;
+    if (!d) return [];
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { return []; } }
+    return Array.isArray(d) ? d.filter(function (x) { return typeof x === 'string' && x; }) : [];
+  }
+  /** Busy interval of an event occurrence including preparation and travel/transition.
+   *  Unknown travel time is never invented: the generic transition buffer is used. */
+  function eventBusy(o, prefs) {
+    var buf = prefs.eventBufferMinutes * MIN;
+    var travel = o.event.travel_minutes != null ? o.event.travel_minutes * MIN : 0;
+    var prep = o.event.prep_minutes != null ? o.event.prep_minutes * MIN : 0;
+    var around = Math.max(buf, travel);
+    return { start: o.start - around - prep, end: o.end + around, label: o.event.title, kind: 'event' };
+  }
+
   /**
    * schedule(input) -> plan
    * input: { tasks, events, blocks, now, prefs, lang, allowLate: [taskId], extendMinutes,
-   *          release: [blockId] (unlocked blocks the user agreed to move), boost: [taskId] (schedule first) }
+   *          release: [blockId] (unlocked blocks the user agreed to move), boost: [taskId] (schedule first),
+   *          durations: {taskId: minutes} (recommended durations from the estimator; default estimated_minutes),
+   *          unavailable: [{start,end}] (extra periods the user is not available) }
    * plan: {
    *   add:    new blocks to create (status 'confirmed' once the user accepts),
    *   remove: ids of existing unlocked blocks to delete (moved / obsolete),
@@ -518,28 +637,36 @@
    *   unscheduled: [{task_id, reason, message}],
    *   explanations: {blockId: text}
    * }
-   * Existing blocks that are locked (manually edited/pinned) are never moved.
-   * Confirmed commitments (events) are never changed by the scheduler.
+   * Hard rules: locked blocks are never moved; confirmed commitments are never changed;
+   * nothing is placed outside working hours, over a commitment (plus its preparation and
+   * travel/transition time), before a dependency's last session, beyond the daily work
+   * capacity, or after a deadline unless the user allowed it. Work that does not fit is
+   * reported, never silently dropped.
    */
   function schedule(input) {
     var prefs = Object.assign({}, DEFAULT_PREFS, input.prefs || {});
     var lang = input.lang || 'az';
+    var en = lang === 'en';
     var nowMs = input.now instanceof Date ? input.now.getTime() : (input.now || Date.now());
     var start = ceilTo(nowMs, prefs.granularityMinutes);
     var horizonEnd = addDays(sod(nowMs), prefs.horizonDays + 1);
-    var tasks = (input.tasks || []).filter(isOpenTask);
+    // A task that has (non-deleted) subtasks is a container: its work is planned through
+    // the subtasks, so it is not scheduled itself (no double counting).
+    var parents = {}; (input.tasks || []).forEach(function (t) { if (t && !t.deleted && t.parent_id && t.status !== 'cancelled') parents[t.parent_id] = 1; });
+    var tasks = (input.tasks || []).filter(function (t) { return isOpenTask(t) && !parents[t.id]; });
     var taskById = {}; (input.tasks || []).forEach(function (t) { taskById[t.id] = t; });
     var allowLate = {}; (input.allowLate || []).forEach(function (id) { allowLate[id] = true; });
     var release = {}; (input.release || []).forEach(function (id) { release[id] = true; });
     var boost = {}; (input.boost || []).forEach(function (id) { boost[id] = true; });
+    var durations = input.durations || {};
     tasks = tasks.map(function (t) { return boost[t.id] ? Object.assign({}, t, { priority: 'urgent', _boosted: true }) : t; });
     if (input.extendMinutes) {
       var de = hm(prefs.dayEnd), total = Math.min(23 * 60 + 59, de[0] * 60 + de[1] + input.extendMinutes);
       prefs.dayEnd = pad(Math.floor(total / 60)) + ':' + pad(total % 60);
     }
     var occ = expandEvents(input.events, sod(nowMs) - DAY, horizonEnd, prefs).filter(function (o) { return !o.event.all_day; });
-    var buf = prefs.eventBufferMinutes * MIN;
-    var busy = occ.map(function (o) { return { start: o.start - buf, end: o.end + buf, label: o.event.title, kind: 'event' }; });
+    var busy = occ.map(function (o) { return eventBusy(o, prefs); });
+    (input.unavailable || []).forEach(function (u) { if (u && u.end > u.start) busy.push({ start: u.start, end: u.end, kind: 'unavailable' }); });
     var conflicts = [], remove = [], keep = [], add = [], explanations = {}, unscheduled = [];
 
     // Overlapping fixed commitments.
@@ -547,9 +674,20 @@
       if (occ[j].start >= occ[i].end) break;
       if (occ[i].event.id !== occ[j].event.id && overlaps(occ[i], occ[j]) && occ[i].end > nowMs) {
         conflicts.push({ type: 'event_overlap', event_id: occ[i].event.id, other_event_id: occ[j].event.id,
-          message: lang === 'en' ? '"' + occ[i].event.title + '" overlaps "' + occ[j].event.title + '" (' + fmtWhen(occ[j].start, lang) + ').'
+          message: en ? '"' + occ[i].event.title + '" overlaps "' + occ[j].event.title + '" (' + fmtWhen(occ[j].start, lang) + ').'
             : '"' + occ[i].event.title + '" ilə "' + occ[j].event.title + '" üst-üstə düşür (' + fmtWhen(occ[j].start, lang) + ').', alternatives: [] });
       }
+    }
+
+    var dayTotal = {}, dayFocus = {}, dayUse = {}; // day -> minutes (all tasks / demanding tasks), task|day -> minutes
+    var lastEnd = {}; // task_id -> end of its latest kept/placed session
+    function dayKey(id, ms) { return id + '|' + sod(ms); }
+    function account(t, bs, be) {
+      var mins = Math.round((be - bs) / MIN), d = sod(bs);
+      dayTotal[d] = (dayTotal[d] || 0) + mins;
+      if (isDemanding(t)) dayFocus[d] = (dayFocus[d] || 0) + mins;
+      dayUse[dayKey(t.id, bs)] = (dayUse[dayKey(t.id, bs)] || 0) + mins;
+      lastEnd[t.id] = Math.max(lastEnd[t.id] || 0, be);
     }
 
     // Existing blocks: keep done/locked/confirmed ones; displaced or obsolete unlocked ones are removed.
@@ -559,7 +697,7 @@
       var t = taskById[b.task_id];
       var iv = { start: b.start_at, end: b.end_at };
       var mins = Math.max(0, Math.round((b.end_at - b.start_at) / MIN));
-      if (b.status === 'done') { planned[b.task_id] = (planned[b.task_id] || 0) + mins; keep.push(b); return; }
+      if (b.status === 'done') { planned[b.task_id] = (planned[b.task_id] || 0) + mins; keep.push(b); if (t) account(t, b.start_at, b.end_at); return; }
       if (b.status === 'skipped') { keep.push(b); return; }
       var future = b.end_at > nowMs;
       if (release[b.id] && !b.locked && future) { remove.push(b.id); return; } // user chose to move it
@@ -568,98 +706,163 @@
         return;
       }
       if (!future) {
-        // A past confirmed session that was not marked done: assume it happened only if user marks it.
+        // A past session that was not marked done: it is not assumed to have happened.
         keep.push(b); return;
       }
       var clash = occ.filter(function (o) { return overlaps(iv, o); });
       if (clash.length) {
         if (b.locked) {
           keep.push(b); busy.push({ start: b.start_at, end: b.end_at + prefs.breakMinutes * MIN, kind: 'block' });
-          planned[b.task_id] = (planned[b.task_id] || 0) + mins;
+          planned[b.task_id] = (planned[b.task_id] || 0) + mins; account(t, b.start_at, b.end_at);
           conflicts.push({ type: 'block_overlaps_event', block_id: b.id, task_id: b.task_id, event_id: clash[0].event.id,
-            message: lang === 'en' ? 'Pinned session for "' + t.title + '" overlaps "' + clash[0].event.title + '". It was not moved because you pinned it.'
+            message: en ? 'Pinned session for "' + t.title + '" overlaps "' + clash[0].event.title + '". It was not moved because you pinned it.'
               : '"' + t.title + '" üçün sabitlənmiş vaxt "' + clash[0].event.title + '" ilə üst-üstə düşür. Siz sabitlədiyiniz üçün dəyişdirilmədi.',
             alternatives: [] });
         } else {
           remove.push(b.id); // will be re-planned below
           conflicts.push({ type: 'block_moved', block_id: b.id, task_id: b.task_id, event_id: clash[0].event.id,
-            message: lang === 'en' ? 'Session for "' + t.title + '" at ' + fmtWhen(b.start_at, lang) + ' clashes with "' + clash[0].event.title + '"; a new time is proposed.'
+            message: en ? 'Session for "' + t.title + '" at ' + fmtWhen(b.start_at, lang) + ' clashes with "' + clash[0].event.title + '"; a new time is proposed.'
               : '"' + t.title + '" üçün ' + fmtWhen(b.start_at, lang) + ' vaxtı "' + clash[0].event.title + '" ilə toqquşur; yeni vaxt təklif olunur.', alternatives: [] });
         }
         return;
       }
       keep.push(b); busy.push({ start: b.start_at, end: b.end_at + prefs.breakMinutes * MIN, kind: 'block' });
-      planned[b.task_id] = (planned[b.task_id] || 0) + mins;
+      planned[b.task_id] = (planned[b.task_id] || 0) + mins; account(t, b.start_at, b.end_at);
     });
 
+    // Effective deadline: a prerequisite must finish early enough for the tasks that need it.
+    var openById = {}; tasks.forEach(function (t) { openById[t.id] = t; });
+    function minutesOf(t) { var d = durations[t.id]; return d != null && d > 0 ? d : t.estimated_minutes; }
+    var effDeadline = {};
+    function effDl(t, seen) {
+      if (effDeadline[t.id] !== undefined) return effDeadline[t.id];
+      seen = seen || {}; if (seen[t.id]) return t.deadline; seen[t.id] = 1;
+      var dl = t.deadline != null ? t.deadline : null;
+      tasks.forEach(function (o) {
+        if (depsOf(o).indexOf(t.id) < 0) return;
+        var od = effDl(o, seen);
+        if (od != null) { var cand = od - (minutesOf(o) || 0) * MIN; dl = dl == null ? cand : Math.min(dl, cand); }
+      });
+      effDeadline[t.id] = dl;
+      return dl;
+    }
     function sortKey(t) {
-      var d = t.deadline != null ? t.deadline : nowMs + (prefs.horizonDays + 30) * DAY;
+      var d = effDl(t);
+      if (d == null) d = nowMs + (prefs.horizonDays + 30) * DAY;
       return d - (PRIORITY_SHIFT_MS[t.priority] || 0);
     }
-    var queue = tasks.slice().sort(function (a, b) {
+    function cmp(a, b) {
       return sortKey(a) - sortKey(b) || (PRIORITY_WEIGHT[b.priority] || 1) - (PRIORITY_WEIGHT[a.priority] || 1) || (a.created_at || 0) - (b.created_at || 0);
+    }
+    // Dependency-respecting order (Kahn's algorithm, most urgent ready task first).
+    var pending = {}; tasks.forEach(function (t) { pending[t.id] = depsOf(t).filter(function (d) { return openById[d]; }); });
+    var queue = [], doneIds = {}, ready = tasks.filter(function (t) { return !pending[t.id].length; });
+    while (ready.length) {
+      ready.sort(cmp);
+      var nxt = ready.shift(); queue.push(nxt); doneIds[nxt.id] = 1;
+      tasks.forEach(function (t) {
+        if (doneIds[t.id] || ready.indexOf(t) >= 0) return;
+        if (pending[t.id].every(function (d) { return doneIds[d]; })) ready.push(t);
+      });
+    }
+    tasks.forEach(function (t) {
+      if (doneIds[t.id]) return;
+      unscheduled.push({ task_id: t.id, reason: 'dependency_cycle',
+        message: en ? '"' + t.title + '" depends (directly or indirectly) on itself; fix its prerequisites.' : '"' + t.title + '" öz-özündən asılıdır (dövri asılılıq); ilkin şərtləri düzəldin.' });
+      conflicts.push({ type: 'dependency_cycle', task_id: t.id, message: en ? 'Circular dependency involving "' + t.title + '".' : '"' + t.title + '" dövri asılılıqdadır.', alternatives: [] });
     });
 
-    var dayUse = {}; // task_id|day -> minutes
-    function dayKey(id, ms) { return id + '|' + sod(ms); }
+    var unfinished = {}; // task ids that could not be fully scheduled (their dependents must wait)
     queue.forEach(function (t) {
-      if (t.estimated_minutes == null || t.estimated_minutes <= 0) {
+      var need = minutesOf(t);
+      if (need == null || need <= 0) {
         unscheduled.push({ task_id: t.id, reason: 'needs_estimate',
-          message: lang === 'en' ? 'Add an estimated duration to schedule "' + t.title + '".' : '"' + t.title + '" planlaşdırmaq üçün təxmini müddət əlavə edin.' });
+          message: en ? 'Add an estimated duration to schedule "' + t.title + '".' : '"' + t.title + '" planlaşdırmaq üçün təxmini müddət əlavə edin.' });
+        unfinished[t.id] = 1;
         return;
       }
-      var remaining = t.estimated_minutes - (planned[t.id] || 0);
+      var blockedBy = depsOf(t).filter(function (d) { return unfinished[d]; });
+      if (blockedBy.length) {
+        var names = blockedBy.map(function (d) { return taskById[d] ? taskById[d].title : d; });
+        unscheduled.push({ task_id: t.id, reason: 'blocked_by_dependency', depends_on: blockedBy,
+          message: en ? '"' + t.title + '" waits for: ' + names.join(', ') + ' (not fully scheduled yet).' : '"' + t.title + '" bunları gözləyir: ' + names.join(', ') + ' (hələ tam planlaşdırılmayıb).' });
+        unfinished[t.id] = 1;
+        return;
+      }
+      var remaining = need - (planned[t.id] || 0);
       if (remaining <= 0) return;
+      var earliest = start;
+      depsOf(t).forEach(function (d) { if (lastEnd[d]) earliest = Math.max(earliest, ceilTo(lastEnd[d] + prefs.breakMinutes * MIN, prefs.granularityMinutes)); });
       var overdue = t.deadline != null && t.deadline <= nowMs;
       var limit = (t.deadline != null && !allowLate[t.id] && !overdue) ? Math.min(t.deadline, horizonEnd) : horizonEnd;
-      var sessions = 0, placedBlocks = [];
-      var guard = 0;
+      var splittable = !(t.splittable === 0 || t.splittable === '0' || t.splittable === false);
+      var demanding = isDemanding(t);
+      var fs = prefs.focusStart ? hm(prefs.focusStart) : null, fe = prefs.focusEnd ? hm(prefs.focusEnd) : null;
+      var placedBlocks = [], guard = 0, capHit = false;
       while (remaining > 0 && guard++ < 500) {
-        var free = freeIntervals(busy, start, limit, prefs);
-        var placed = false;
+        var free = freeIntervals(busy, earliest, limit, prefs);
+        var cands = [];
         for (var k = 0; k < free.length; k++) {
-          var f = free[k];
+          var f = free[k], d = sod(f.start);
           var used = dayUse[dayKey(t.id, f.start)] || 0;
-          var dayCap = prefs.maxTaskMinutesPerDay - used;
-          if (dayCap < Math.min(prefs.minSessionMinutes, remaining)) continue;
+          var cap = Math.min(prefs.maxTaskMinutesPerDay - used, prefs.maxWorkMinutesPerDay - (dayTotal[d] || 0));
+          if (demanding) cap = Math.min(cap, prefs.maxFocusMinutesPerDay - (dayFocus[d] || 0));
           var avail = Math.floor((f.end - f.start) / MIN);
-          var len = Math.min(prefs.maxSessionMinutes, remaining, avail, dayCap);
-          if (len < Math.min(prefs.minSessionMinutes, remaining)) continue;
+          var maxLen = splittable ? Math.min(prefs.maxSessionMinutes, remaining) : remaining;
+          var len = Math.min(maxLen, avail, cap);
+          var minLen = splittable ? Math.min(prefs.minSessionMinutes, remaining) : remaining;
+          if (len < minLen) { if (cap < minLen && avail >= minLen) capHit = true; continue; }
           // Avoid leaving a useless tiny remainder.
           if (remaining - len > 0 && remaining - len < prefs.minSessionMinutes && len - (prefs.minSessionMinutes - (remaining - len)) >= prefs.minSessionMinutes) {
             len -= prefs.minSessionMinutes - (remaining - len);
           }
-          var bs = f.start, be = f.start + len * MIN;
-          var blk = { id: blockId(t.id, bs), task_id: t.id, start_at: bs, end_at: be, status: 'confirmed', locked: 0, reason: '' };
-          placedBlocks.push(blk);
-          busy.push({ start: bs, end: be + prefs.breakMinutes * MIN, kind: 'block' });
-          dayUse[dayKey(t.id, bs)] = used + len;
-          remaining -= len; sessions++; placed = true;
-          break;
+          cands.push({ f: f, len: len, day: d });
+          if (!demanding || !fs) break;
+          if (cands.length > 1 && cands[cands.length - 1].day !== cands[0].day) break;
         }
-        if (!placed) break;
+        if (!cands.length) break;
+        var pick = cands[0];
+        if (demanding && fs && fe) {
+          // Same-day preference for the focus window (never pushes work to a later day).
+          for (var c = 0; c < cands.length; c++) {
+            if (cands[c].day !== cands[0].day) break;
+            var w0 = atTime(cands[c].day, fs[0], fs[1]), w1 = atTime(cands[c].day, fe[0], fe[1]);
+            var st = Math.max(cands[c].f.start, ceilTo(w0, prefs.granularityMinutes));
+            if (st < w1 && st + cands[c].len * MIN <= cands[c].f.end) { pick = { f: { start: st, end: cands[c].f.end }, len: cands[c].len, day: cands[c].day, focus: true }; break; }
+          }
+        }
+        var bs = pick.f.start, be = bs + pick.len * MIN;
+        var blk = { id: blockId(t.id, bs), task_id: t.id, start_at: bs, end_at: be, status: 'confirmed', locked: 0, reason: '', _focus: !!pick.focus };
+        placedBlocks.push(blk);
+        busy.push({ start: bs, end: be + prefs.breakMinutes * MIN, kind: 'block' });
+        account(t, bs, be);
+        remaining -= pick.len;
       }
       placedBlocks.forEach(function (b, idx) {
         b.reason = explain(t, b, idx, placedBlocks.length, occ, nowMs, prefs, lang, overdue);
+        delete b._focus;
         explanations[b.id] = b.reason;
         add.push(b);
       });
       if (remaining > 0) {
+        unfinished[t.id] = 1;
         var alts = input._noAlternatives ? [] : alternativesFor(t, remaining, input, prefs, nowMs, lang, add, keep, taskById);
+        var why = !splittable ? (en ? ' It must be done in one uninterrupted session of ' + fmtMinutes(need, lang) + '.' : ' Bu iş fasiləsiz ' + fmtMinutes(need, lang) + ' tələb edir.')
+          : capHit ? (en ? ' Daily capacity limits were reached.' : ' Gündəlik iş həddi doldu.') : '';
         if (t.deadline != null && !allowLate[t.id] && !overdue) {
           conflicts.push({ type: 'deadline_at_risk', task_id: t.id,
-            message: lang === 'en' ? 'Only ' + fmtMinutes(t.estimated_minutes - remaining, lang) + ' of ' + fmtMinutes(t.estimated_minutes, lang) + ' for "' + t.title + '" fit before its deadline (' + fmtWhen(t.deadline, lang) + ').'
-              : '"' + t.title + '" üçün ' + fmtMinutes(t.estimated_minutes, lang) + ' vaxtın yalnız ' + fmtMinutes(t.estimated_minutes - remaining, lang) + ' son tarixə (' + fmtWhen(t.deadline, lang) + ') qədər yerləşir.',
+            message: (en ? 'Only ' + fmtMinutes(need - remaining, lang) + ' of ' + fmtMinutes(need, lang) + ' for "' + t.title + '" fit before its deadline (' + fmtWhen(t.deadline, lang) + ').'
+              : '"' + t.title + '" üçün ' + fmtMinutes(need, lang) + ' vaxtın yalnız ' + fmtMinutes(need - remaining, lang) + ' son tarixə (' + fmtWhen(t.deadline, lang) + ') qədər yerləşir.') + why,
             short_minutes: remaining, alternatives: alts });
         } else {
           unscheduled.push({ task_id: t.id, reason: 'no_free_time', short_minutes: remaining,
-            message: lang === 'en' ? 'No free time left in the next ' + prefs.horizonDays + ' days for ' + fmtMinutes(remaining, lang) + ' of "' + t.title + '".'
-              : 'Növbəti ' + prefs.horizonDays + ' gündə "' + t.title + '" üçün ' + fmtMinutes(remaining, lang) + ' boş vaxt qalmayıb.', alternatives: alts });
+            message: (en ? 'No free time left in the next ' + prefs.horizonDays + ' days for ' + fmtMinutes(remaining, lang) + ' of "' + t.title + '".'
+              : 'Növbəti ' + prefs.horizonDays + ' gündə "' + t.title + '" üçün ' + fmtMinutes(remaining, lang) + ' boş vaxt qalmayıb.') + why, alternatives: alts });
         }
       }
       if (overdue) {
         conflicts.push({ type: 'overdue', task_id: t.id,
-          message: lang === 'en' ? '"' + t.title + '" is overdue (was due ' + fmtWhen(t.deadline, lang) + '); scheduled as soon as possible.'
+          message: en ? '"' + t.title + '" is overdue (was due ' + fmtWhen(t.deadline, lang) + '); scheduled as soon as possible.'
             : '"' + t.title + '" gecikib (son tarix ' + fmtWhen(t.deadline, lang) + '); ən tez vaxta planlaşdırıldı.', alternatives: [] });
       }
     });
@@ -674,6 +877,9 @@
     if (overdue) parts.push(en ? 'Overdue — earliest free time' : 'Gecikib — ən yaxın boş vaxt');
     else if (t.deadline != null) parts.push(en ? 'Earliest free time before the deadline (' + fmtWhen(t.deadline, lang) + ')' : 'Son tarixdən (' + fmtWhen(t.deadline, lang) + ') əvvəlki ən yaxın boş vaxt');
     else parts.push(en ? 'Earliest free time (no deadline)' : 'Ən yaxın boş vaxt (son tarix yoxdur)');
+    var deps = depsOf(t);
+    if (deps.length && idx === 0) parts.push(en ? 'after its prerequisite' + (deps.length > 1 ? 's' : '') : 'ilkin şərt' + (deps.length > 1 ? 'lər' : '') + ' bitdikdən sonra');
+    if (b._focus) parts.push(en ? 'demanding work placed in your focus hours' : 'çətin iş diqqət saatlarınıza qoyuldu');
     if (t.priority === 'urgent' || t.priority === 'high') parts.push(en ? t.priority + ' priority' : (t.priority === 'urgent' ? 'təcili' : 'yüksək prioritet'));
     if (n > 1) parts.push(en ? 'session ' + (idx + 1) + ' of ' + n + ' (split into ≤' + prefs.maxSessionMinutes + ' min with ' + prefs.breakMinutes + ' min breaks)'
       : (idx + 1) + '/' + n + ' sessiya (≤' + prefs.maxSessionMinutes + ' dəq hissələrə bölündü, ' + prefs.breakMinutes + ' dəq fasilə)');
@@ -812,11 +1018,34 @@
       text: (en ? 'In ' + prefs.eventReminderMinutes + ' min: ' : prefs.eventReminderMinutes + ' dəq sonra: ') + ev.title + ' (' + fmtClock(ev.start_at) + ')' };
   }
 
+  /** Reminders for an event. Simple daily/weekly series keep one repeating reminder (understood
+   *  by the native Android/Windows engines); RRULE series and exceptions get one reminder per
+   *  occurrence within `days` (deterministic ids, so re-generation never duplicates). */
+  function eventReminders(ev, nowMs, prefs, lang, days) {
+    prefs = Object.assign({}, DEFAULT_PREFS, prefs || {});
+    if (!ev || ev.deleted || ev.status === 'cancelled') return [];
+    var rec = parseRepeat(ev.recurrence);
+    var lead = prefs.eventReminderMinutes * MIN;
+    if (!rec || rec.type !== 'rrule') {
+      var r = eventReminder(ev, prefs, lang);
+      if (!rec && r.due <= nowMs) return [];
+      return [r];
+    }
+    var en = (lang || 'az') === 'en';
+    return expandEvents([ev], nowMs + lead, nowMs + (days || 14) * DAY, prefs).map(function (o) {
+      return { id: 'rem_evt_' + safeId(ev.id) + '_' + Math.round(o.start / MIN), kind: 'event', event_id: ev.id, due: o.start - lead, done: 0, timer: 0, repeat: null,
+        text: (en ? 'In ' + prefs.eventReminderMinutes + ' min: ' : prefs.eventReminderMinutes + ' dəq sonra: ') + ev.title + ' (' + fmtClock(o.start) + ')' };
+    });
+  }
+
   var api = {
+    eventReminders: eventReminders,
     DEFAULT_PREFS: DEFAULT_PREFS, parse: parse, schedule: schedule, expandEvents: expandEvents, freeIntervals: freeIntervals,
     dayAgenda: dayAgenda, weekOverview: weekOverview, startOfWeek: startOfWeek, upcomingDeadlines: upcomingDeadlines,
     overdueTasks: overdueTasks, completedTasks: completedTasks, byPriority: byPriority, deadlineReminders: deadlineReminders,
-    blockReminder: blockReminder, eventReminder: eventReminder, nextDue: nextDue, categorize: categorize, priorityOf: priorityOf,
+    blockReminder: blockReminder, eventReminder: eventReminder, nextDue: nextDue, rruleOccurrences: rruleOccurrences,
+    parseRRule: parseRRule, isDemanding: isDemanding, depsOf: depsOf, eventBusy: eventBusy, mergeIntervals: mergeIntervals, isOpenTask: isOpenTask,
+    hm: hm, atTime: atTime, ceilTo: ceilTo, lower: lower, cap: cap, uniq: uniq, overlaps: function (a, b) { return overlaps(a, b); }, categorize: categorize, priorityOf: priorityOf,
     findDuration: findDuration, findTime: findTime, findDate: findDate, splitClauses: splitClauses, fmtWhen: fmtWhen,
     fmtMinutes: fmtMinutes, fmtClock: fmtClock, sod: sod, addDays: addDays, blockId: blockId, eventEnd: eventEnd, MIN: MIN, HOUR: HOUR, DAY: DAY
   };

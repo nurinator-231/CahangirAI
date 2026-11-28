@@ -76,7 +76,7 @@ def _record_conflict(conn, entity, entity_id, device_id, winner, kept, discarded
 
 def apply_push_item(conn, entity: str, raw: Dict[str, Any], device_id: str) -> Tuple[str, Optional[int], Optional[dict]]:
     """Returns (status, server_rev_of_item, conflict_info)."""
-    item = normalize(entity, raw)
+    item = normalize(entity, raw, partial=True)
     if "id" not in item:
         raise ValueError("id is required for synchronized items")
     now = now_ms()
@@ -86,6 +86,12 @@ def apply_push_item(conn, entity: str, raw: Dict[str, Any], device_id: str) -> T
     base_rev = item.pop("base_rev", None)
 
     existing = get_row(conn, entity, item["id"])
+    # Fields the client did not send (e.g. columns added in a newer schema that an older
+    # app does not know) keep the server's current value instead of being reset.
+    spec = ENTITIES[entity]
+    for fname, f in spec.fields.items():
+        if fname not in item:
+            item[fname] = existing[fname] if existing is not None else normalize(entity, {fname: None}, partial=True)[fname]
     if existing is None:
         rev = _write_row(conn, entity, item, device_id)
         return "applied", rev, None
@@ -107,7 +113,6 @@ def apply_push_item(conn, entity: str, raw: Dict[str, Any], device_id: str) -> T
         return "applied", rev, None
 
     # Concurrent modification from two devices.
-    spec = ENTITIES[entity]
     reason = "newer_edit_wins"
     incoming_wins = item["updated_at"] > existing["updated_at"]
     pf = spec.protect_flag

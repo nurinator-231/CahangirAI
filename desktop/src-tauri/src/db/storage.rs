@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -175,6 +175,15 @@ pub static ENTITIES: &[EntitySpec] = &[
             c("project_id", Kind::NullText, ""),
             c("completed_at", Kind::NullInt, ""),
             c("source", Kind::Text, "user"),
+            c("difficulty", Kind::NullInt, ""),
+            c("parent_id", Kind::NullText, ""),
+            c("depends_on", Kind::Json, ""),
+            c("splittable", Kind::Int, "1"),
+            c("focus_required", Kind::Int, "0"),
+            c("prep_minutes", Kind::NullInt, ""),
+            c("estimate_source", Kind::Text, "user"),
+            c("source_ref", Kind::Text, ""),
+            c("confidence", Kind::Real, "1.0"),
         ],
     },
     EntitySpec {
@@ -191,6 +200,17 @@ pub static ENTITIES: &[EntitySpec] = &[
             c("notes", Kind::Text, ""),
             c("source", Kind::Text, "user"),
             c("confirmed", Kind::Int, "1"),
+            c("status", Kind::Text, "confirmed"),
+            c("external_source", Kind::Text, ""),
+            c("external_id", Kind::Text, ""),
+            c("calendar_id", Kind::Text, ""),
+            c("ical_uid", Kind::Text, ""),
+            c("etag", Kind::Text, ""),
+            c("recurring_event_id", Kind::NullText, ""),
+            c("original_start", Kind::NullInt, ""),
+            c("prep_minutes", Kind::NullInt, ""),
+            c("travel_minutes", Kind::NullInt, ""),
+            c("source_ref", Kind::Text, ""),
         ],
     },
     EntitySpec {
@@ -214,6 +234,83 @@ pub static ENTITIES: &[EntitySpec] = &[
             c("text", Kind::Text, ""),
             c("hash", Kind::Text, ""),
             c("origin_name", Kind::Text, ""),
+        ],
+    },
+    EntitySpec {
+        name: "execution_logs",
+        prefix: "exe",
+        cols: &[
+            c("user_id", Kind::Text, "default"),
+            c("task_id", Kind::Text, ""),
+            c("block_id", Kind::NullText, ""),
+            c("category", Kind::Text, "general"),
+            c("outcome", Kind::Text, "completed"),
+            c("estimate_minutes", Kind::NullInt, ""),
+            c("planned_minutes", Kind::NullInt, ""),
+            c("actual_minutes", Kind::NullInt, ""),
+            c("planned_start", Kind::NullInt, ""),
+            c("actual_start", Kind::NullInt, ""),
+            c("actual_end", Kind::NullInt, ""),
+            c("interruptions", Kind::Int, "0"),
+            c("difficulty_reported", Kind::NullInt, ""),
+            c("delay_reason", Kind::Text, ""),
+            c("excluded", Kind::Int, "0"),
+        ],
+    },
+    EntitySpec {
+        name: "preferences",
+        prefix: "prf",
+        cols: &[
+            c("user_id", Kind::Text, "default"),
+            c("key", Kind::Text, ""),
+            c("value", Kind::Json, ""),
+        ],
+    },
+    EntitySpec {
+        name: "plan_revisions",
+        prefix: "rev",
+        cols: &[
+            c("user_id", Kind::Text, "default"),
+            c("trigger", Kind::Text, ""),
+            c("summary", Kind::Text, ""),
+            c("changes", Kind::Json, ""),
+            c("reverted", Kind::Int, "0"),
+            c("reverts_id", Kind::NullText, ""),
+        ],
+    },
+    EntitySpec {
+        name: "proposals",
+        prefix: "prp",
+        cols: &[
+            c("user_id", Kind::Text, "default"),
+            c("kind", Kind::Text, "task"),
+            c("status", Kind::Text, "pending"),
+            c("payload", Kind::Json, ""),
+            c("source_id", Kind::Text, ""),
+            c("source_type", Kind::Text, "text"),
+            c("source_ref", Kind::Text, ""),
+            c("excerpt", Kind::Text, ""),
+            c("confidence", Kind::Real, "0.0"),
+            c("classification", Kind::Text, ""),
+            c("match_kind", Kind::Text, "new"),
+            c("match_entity_id", Kind::NullText, ""),
+            c("reasons", Kind::Json, ""),
+            c("fingerprint", Kind::Text, ""),
+            c("resolved_entity_id", Kind::NullText, ""),
+        ],
+    },
+    EntitySpec {
+        name: "sources",
+        prefix: "src",
+        cols: &[
+            c("user_id", Kind::Text, "default"),
+            c("source_type", Kind::Text, "text"),
+            c("external_ref", Kind::Text, ""),
+            c("title", Kind::Text, ""),
+            c("content_hash", Kind::Text, ""),
+            c("content", Kind::Text, ""),
+            c("status", Kind::Text, "received"),
+            c("detail", Kind::Text, ""),
         ],
     },
 ];
@@ -705,6 +802,36 @@ mod tests {
     }
 
     #[test]
+    fn migrates_v2_database_to_v3_keeping_tasks() {
+        let dir = std::env::temp_dir().join(format!("cahangir_mig3_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("cahangir_desktop.db");
+        {
+            let conn = Connection::open(&p).unwrap();
+            conn.execute_batch(r#"
+                CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE tasks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL DEFAULT 'default', title TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'general', priority TEXT NOT NULL DEFAULT 'medium',
+                    deadline INTEGER, estimated_minutes INTEGER, status TEXT NOT NULL DEFAULT 'todo', project_id TEXT, completed_at INTEGER,
+                    source TEXT NOT NULL DEFAULT 'user', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+                    sync_status INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0);
+                INSERT INTO tasks (id, title, estimated_minutes, created_at, updated_at, sync_status, server_rev) VALUES ('t1', 'Essay', 90, 1, 2, 0, 9);
+                PRAGMA user_version = 2;
+            "#).unwrap();
+        }
+        let db = Database::open(&p).unwrap();
+        let t = db.get("tasks", "t1").unwrap().unwrap();
+        assert_eq!(t["title"], "Essay");
+        assert_eq!(t["estimated_minutes"], 90);
+        assert_eq!(t["server_rev"], 9);
+        assert_eq!(t["splittable"], 1);
+        assert_eq!(t["difficulty"], serde_json::Value::Null);
+        assert!(db.list("execution_logs", false).unwrap().is_empty());
+        let l = db.save_local("proposals", &json!({"kind": "event", "payload": {"title": "X"}, "confidence": 0.7})).unwrap();
+        assert_eq!(l["status"], "pending");
+    }
+
+    #[test]
     fn migrates_v1_database_preserving_data_and_backs_up() {
         let dir = std::env::temp_dir().join(format!("cahangir_mig_{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -730,7 +857,7 @@ mod tests {
         assert_eq!(cfg.server_url, "http://10.0.0.2:8000");
         assert_eq!(cfg.auto_sync_minutes, 5);
         assert!(cfg.admin_token.is_empty(), "admin token must no longer be stored");
-        assert!(std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("pre_v2")));
+        assert!(std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("pre_v3")));
         assert!(db.list("tasks", false).unwrap().is_empty());
         // Re-opening does not migrate/back up again.
         let backups = || std::fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains("pre_v")).count();

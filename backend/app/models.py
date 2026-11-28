@@ -22,6 +22,12 @@ class SyncPushRequest(BaseModel):
     events: List[Dict[str, Any]] = Field(default_factory=list)
     plan_blocks: List[Dict[str, Any]] = Field(default_factory=list)
     clipboard_items: List[Dict[str, Any]] = Field(default_factory=list)
+    # schema v3
+    execution_logs: List[Dict[str, Any]] = Field(default_factory=list)
+    preferences: List[Dict[str, Any]] = Field(default_factory=list)
+    plan_revisions: List[Dict[str, Any]] = Field(default_factory=list)
+    proposals: List[Dict[str, Any]] = Field(default_factory=list)
+    sources: List[Dict[str, Any]] = Field(default_factory=list)
     p2p: Optional[P2pInfo] = None
 
 

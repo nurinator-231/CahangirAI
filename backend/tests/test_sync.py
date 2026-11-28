@@ -177,3 +177,36 @@ def test_rest_write_visible_to_sync(client, make_device):
     client.post("/api/tasks", headers=ha, json={"id": "t_rest", "title": "From REST"})
     rb = sync(client, hb, b, cur)
     assert any(t["id"] == "t_rest" for t in rb["delta"]["tasks"])
+
+
+def test_old_client_push_keeps_v3_fields(client, make_device):
+    """A 1.0 app does not know the v3 columns; its edits must not reset them."""
+    new, hn = make_device("new_app")
+    old, ho = make_device("old_app")
+    r = sync(client, hn, new, 0, tasks=[task("t_v3", "Thesis", 5000, estimated_minutes=600, difficulty=5,
+                                             depends_on=["t_research"], splittable=1, focus_required=1)])
+    rev = r["acks"]["tasks"]["t_v3"]
+    # Old app edits the title, sending only the columns it knows.
+    legacy = {k: v for k, v in task("t_v3", "Thesis (draft)", 7000, estimated_minutes=600, base_rev=rev).items()}
+    sync(client, ho, old, rev, tasks=[legacy])
+    row = client.get("/api/tasks/t_v3", headers=hn).json()
+    assert row["title"] == "Thesis (draft)"
+    assert row["difficulty"] == 5 and row["focus_required"] == 1 and row["depends_on"] == '["t_research"]'
+
+
+def test_v3_entities_sync(client, make_device):
+    a, ha = make_device("a3")
+    b, hb = make_device("b3")
+    _, cur_b = pull_all(client, hb, b, 0)
+    log = {"id": "exe_1", "task_id": "t1", "category": "study", "outcome": "completed", "estimate_minutes": 60,
+           "actual_minutes": 95, "created_at": 1, "updated_at": 2}
+    prop = {"id": "prp_1", "kind": "event", "status": "pending", "payload": {"title": "Dentist", "start_at": 1},
+            "source_type": "gmail", "confidence": 0.8, "created_at": 1, "updated_at": 2}
+    r = sync(client, ha, a, 0, execution_logs=[log], proposals=[prop])
+    assert r["rejected"] == []
+    rb = sync(client, hb, b, cur_b)
+    assert [x["actual_minutes"] for x in rb["delta"]["execution_logs"] if x["id"] == "exe_1"] == [95]
+    assert [x["kind"] for x in rb["delta"]["proposals"] if x["id"] == "prp_1"] == ["event"]
+    bad = dict(prop, id="prp_bad", kind="nonsense")
+    r = sync(client, ha, a, 0, proposals=[bad])
+    assert r["rejected"] and r["rejected"][0]["id"] == "prp_bad"

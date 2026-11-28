@@ -7,7 +7,7 @@ def test_health_public(client):
     assert r.status_code == 200
     d = r.json()
     assert d["status"] == "healthy"
-    assert d["schema_version"] == 2
+    assert d["schema_version"] == 3
     assert "server_rev" in d
 
 

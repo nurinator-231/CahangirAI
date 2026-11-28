@@ -297,9 +297,11 @@ test('nextDue matches reminder semantics and is DST-safe (calendar days)', () =>
   assert.equal(P.nextDue(at(14, 8), null, NOW), null);
 });
 
-test('Android asset copy is identical to the canonical planner', () => {
-  const canon = fs.readFileSync(path.join(__dirname, 'planner.js'), 'utf8');
-  const android = path.join(__dirname, '../../app/src/main/assets/www/js/planner.js');
-  assert.ok(fs.existsSync(android), 'run scripts/sync-shared.sh');
-  assert.equal(fs.readFileSync(android, 'utf8'), canon, 'Android copy is stale: run scripts/sync-shared.sh');
+test('Android asset copies are identical to the canonical shared engine', () => {
+  for (const f of ['planner.js', 'intelligence.js']) {
+    const canon = fs.readFileSync(path.join(__dirname, f), 'utf8');
+    const android = path.join(__dirname, '../../app/src/main/assets/www/js/' + f);
+    assert.ok(fs.existsSync(android), 'run scripts/sync-shared.sh');
+    assert.equal(fs.readFileSync(android, 'utf8'), canon, 'Android copy of ' + f + ' is stale: run scripts/sync-shared.sh');
+  }
 });

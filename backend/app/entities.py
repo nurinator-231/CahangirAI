@@ -32,7 +32,12 @@ class EntitySpec:
 PRIORITIES = ("low", "medium", "high", "urgent")
 TASK_STATUS = ("todo", "in_progress", "done", "cancelled")
 BLOCK_STATUS = ("proposed", "confirmed", "done", "skipped")
-REMINDER_KINDS = ("custom", "deadline", "task", "event", "timer")
+REMINDER_KINDS = ("custom", "deadline", "task", "event", "timer", "prep")
+EVENT_STATUS = ("confirmed", "tentative", "cancelled")
+EXEC_OUTCOMES = ("completed", "partial", "missed", "skipped")
+PROPOSAL_KINDS = ("task", "event", "event_update", "cancellation", "info")
+PROPOSAL_STATUS = ("pending", "accepted", "rejected", "superseded")
+SOURCE_TYPES = ("text", "txt", "mp3", "gmail", "gcal", "form", "import")
 
 ENTITIES: Dict[str, EntitySpec] = {
     "reminders": EntitySpec(
@@ -86,6 +91,16 @@ ENTITIES: Dict[str, EntitySpec] = {
             "project_id": F("text", None, nullable=True, max_len=100),
             "completed_at": F("int", None, nullable=True),
             "source": F("text", "user", max_len=50),
+            # v3: task analysis inputs (user-stated or confirmed facts; computed analysis is never stored)
+            "difficulty": F("int", None, nullable=True),  # 1..5, None = unknown
+            "parent_id": F("text", None, nullable=True, max_len=100),  # subtask of
+            "depends_on": F("json", None, nullable=True, max_len=4000),  # ["tsk_..", ...]
+            "splittable": F("flag", 1),
+            "focus_required": F("flag", 0),
+            "prep_minutes": F("int", None, nullable=True),
+            "estimate_source": F("text", "user", max_len=50),  # user | suggested | history | default
+            "source_ref": F("text", "", max_len=500),  # e.g. src_..., gmail:<id>
+            "confidence": F("real", 1.0),
         },
     ),
     "events": EntitySpec(
@@ -102,6 +117,18 @@ ENTITIES: Dict[str, EntitySpec] = {
             "notes": F("text", "", max_len=10000),
             "source": F("text", "user", max_len=50),
             "confirmed": F("flag", 1),
+            # v3: external calendars, recurrence exceptions, preparation/travel
+            "status": F("text", "confirmed", choices=EVENT_STATUS),
+            "external_source": F("text", "", max_len=50),  # "" | google
+            "external_id": F("text", "", max_len=500),
+            "calendar_id": F("text", "", max_len=500),
+            "ical_uid": F("text", "", max_len=500),
+            "etag": F("text", "", max_len=200),
+            "recurring_event_id": F("text", None, nullable=True, max_len=100),  # exception of (Cahangir id)
+            "original_start": F("int", None, nullable=True),
+            "prep_minutes": F("int", None, nullable=True),
+            "travel_minutes": F("int", None, nullable=True),  # None = unknown (never guessed)
+            "source_ref": F("text", "", max_len=500),
         },
     ),
     "plan_blocks": EntitySpec(
@@ -126,6 +153,88 @@ ENTITIES: Dict[str, EntitySpec] = {
             "origin_name": F("text", "", max_len=200),
         },
     ),
+    # ---------------- v3 entities ----------------
+    "execution_logs": EntitySpec(
+        id_prefix="exe",
+        fields={
+            "user_id": F("text", "default"),
+            "task_id": F("text", "", max_len=100),
+            "block_id": F("text", None, nullable=True, max_len=100),
+            "category": F("text", "general", max_len=100),
+            "outcome": F("text", "completed", choices=EXEC_OUTCOMES),
+            "estimate_minutes": F("int", None, nullable=True),
+            "planned_minutes": F("int", None, nullable=True),
+            "actual_minutes": F("int", None, nullable=True),
+            "planned_start": F("int", None, nullable=True),
+            "actual_start": F("int", None, nullable=True),
+            "actual_end": F("int", None, nullable=True),
+            "interruptions": F("int", 0),
+            "difficulty_reported": F("int", None, nullable=True),
+            "delay_reason": F("text", "", max_len=1000),
+            "excluded": F("flag", 0),  # user excluded this record from learning
+        },
+    ),
+    "preferences": EntitySpec(
+        id_prefix="prf",
+        fields={
+            "user_id": F("text", "default"),
+            "key": F("text", "", max_len=100),
+            "value": F("json", None, nullable=True, max_len=20000),
+        },
+    ),
+    "plan_revisions": EntitySpec(
+        id_prefix="rev",
+        fields={
+            "user_id": F("text", "default"),
+            "trigger": F("text", "", max_len=200),
+            "summary": F("text", "", max_len=4000),
+            "changes": F("json", None, nullable=True, max_len=400000),
+            "reverted": F("flag", 0),
+            "reverts_id": F("text", None, nullable=True, max_len=100),
+        },
+    ),
+    "proposals": EntitySpec(
+        id_prefix="prp",
+        fields={
+            "user_id": F("text", "default"),
+            "kind": F("text", "task", choices=PROPOSAL_KINDS),
+            "status": F("text", "pending", choices=PROPOSAL_STATUS),
+            "payload": F("json", None, nullable=True, max_len=20000),
+            "source_id": F("text", "", max_len=100),
+            "source_type": F("text", "text", choices=SOURCE_TYPES),
+            "source_ref": F("text", "", max_len=500),
+            "excerpt": F("text", "", max_len=4000),
+            "confidence": F("real", 0.0),
+            "classification": F("text", "", max_len=50),
+            "match_kind": F("text", "new", max_len=50),
+            "match_entity_id": F("text", None, nullable=True, max_len=100),
+            "reasons": F("json", None, nullable=True, max_len=4000),
+            "fingerprint": F("text", "", max_len=200),
+            "resolved_entity_id": F("text", None, nullable=True, max_len=100),
+        },
+    ),
+    "sources": EntitySpec(
+        id_prefix="src",
+        fields={
+            "user_id": F("text", "default"),
+            "source_type": F("text", "text", choices=SOURCE_TYPES),
+            "external_ref": F("text", "", max_len=500),
+            "title": F("text", "", max_len=500),
+            "content_hash": F("text", "", max_len=128),
+            "content": F("text", "", max_len=100000),
+            "status": F("text", "received", max_len=50),
+            "detail": F("text", "", max_len=2000),
+        },
+    ),
+}
+
+# Fields added in schema v3. Older clients do not know them, so a push that omits
+# them must never reset the server's value (see sync_engine.apply_push_item).
+V3_FIELDS = {
+    "tasks": ("difficulty", "parent_id", "depends_on", "splittable", "focus_required", "prep_minutes",
+              "estimate_source", "source_ref", "confidence"),
+    "events": ("status", "external_source", "external_id", "calendar_id", "ical_uid", "etag",
+               "recurring_event_id", "original_start", "prep_minutes", "travel_minutes", "source_ref"),
 }
 
 COMMON = ("id", "created_at", "updated_at", "deleted", "server_rev", "origin_device")

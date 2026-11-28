@@ -14,7 +14,7 @@ class CahangirDbHelper private constructor(context: Context) : SQLiteOpenHelper(
 ) {
     companion object {
         const val DATABASE_NAME = "cahangir_local.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         @Volatile
         private var instance: CahangirDbHelper? = null
@@ -59,7 +59,9 @@ class CahangirDbHelper private constructor(context: Context) : SQLiteOpenHelper(
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         Log.i("CahangirDB", "Upgrading database from $oldVersion to $newVersion")
-        if (oldVersion < 2) upgradeToV2(db)
+        // The entity upgrade is generic and idempotent: it creates missing tables and adds
+        // missing columns from Entities.ALL, so v1 -> v3 and v2 -> v3 share one path.
+        if (oldVersion < 3) upgradeToV2(db)
     }
 
     /** Schema of app version 1 (kept so fresh installs and upgrades share one path). */
@@ -88,7 +90,8 @@ class CahangirDbHelper private constructor(context: Context) : SQLiteOpenHelper(
         if (decl.substringBefore(' ') !in columns(db, table)) db.execSQL("ALTER TABLE $table ADD COLUMN $decl;")
     }
 
-    /** v2: planner entities, clipboard, revision tracking. Additive only. */
+    /** v2/v3: synchronized entities from Entities.ALL (planner, clipboard, v3 intelligence
+     *  and ingestion entities), revision tracking. Additive only. */
     private fun upgradeToV2(db: SQLiteDatabase) {
         for (spec in Entities.ALL) {
             val cols = spec.cols.joinToString(", ") { Entities.sqlDecl(it) }

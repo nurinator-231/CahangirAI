@@ -10,7 +10,7 @@ from app.config import BACKUP_DIR, DB_PATH
 
 logger = logging.getLogger("cahangir.db")
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 def now_ms() -> int:
@@ -109,6 +109,9 @@ def init_db():
         if version < 2:
             _apply_migration_v2(conn)
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (2, ?);", (now_ms(),))
+        if version < 3:
+            _apply_migration_v3(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (3, ?);", (now_ms(),))
 
 
 def _columns(conn, table):
@@ -283,4 +286,95 @@ def _apply_migration_v2(conn: sqlite3.Connection):
             detail TEXT NOT NULL DEFAULT ''
         );
         """
+    )
+
+
+def _apply_migration_v3(conn: sqlite3.Connection):
+    """v3: planner intelligence (task analysis inputs, execution history, preferences,
+    plan revisions), ingestion (sources, proposals) and Google integration state.
+    Purely additive: new tables and new nullable/defaulted columns only."""
+    from app.entities import ENTITIES, create_table_sql, sql_type
+
+    for name, spec in ENTITIES.items():
+        conn.execute(create_table_sql(name, spec))
+        for fname, f in spec.fields.items():
+            _add_column(conn, name, f"{fname} {sql_type(f)}")
+        _add_column(conn, name, "server_rev INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, name, "origin_device TEXT NOT NULL DEFAULT ''")
+        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{name}_rev ON {name}(server_rev);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_external ON events(external_source, external_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_ical ON events(ical_uid);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_proposals_fp ON proposals(fingerprint);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_exec_task ON execution_logs(task_id);")
+
+    # ---- Server-only Google integration state (never synchronized to devices) ----
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS google_accounts (
+            account_id TEXT PRIMARY KEY,          -- 'primary' (one Google account per server)
+            email TEXT NOT NULL DEFAULT '',
+            scopes TEXT NOT NULL DEFAULT '',
+            token_blob TEXT NOT NULL DEFAULT '',  -- encrypted refresh/access token JSON
+            status TEXT NOT NULL DEFAULT 'disconnected', -- connected | revoked | error | disconnected
+            status_detail TEXT NOT NULL DEFAULT '',
+            calendar_write INTEGER NOT NULL DEFAULT 0,
+            gmail_enabled INTEGER NOT NULL DEFAULT 1,
+            gmail_history_id TEXT NOT NULL DEFAULT '',
+            gmail_watch_expiration INTEGER NOT NULL DEFAULT 0,
+            gmail_last_sync INTEGER NOT NULL DEFAULT 0,
+            gmail_config TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS google_calendars (
+            calendar_id TEXT PRIMARY KEY,
+            summary TEXT NOT NULL DEFAULT '',
+            access_role TEXT NOT NULL DEFAULT '',
+            time_zone TEXT NOT NULL DEFAULT '',
+            primary_cal INTEGER NOT NULL DEFAULT 0,
+            selected INTEGER NOT NULL DEFAULT 0,
+            sync_token TEXT NOT NULL DEFAULT '',
+            last_sync INTEGER NOT NULL DEFAULT 0,
+            last_full_sync INTEGER NOT NULL DEFAULT 0,
+            channel_id TEXT NOT NULL DEFAULT '',
+            channel_resource_id TEXT NOT NULL DEFAULT '',
+            channel_token TEXT NOT NULL DEFAULT '',
+            channel_expiration INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'ok',
+            status_detail TEXT NOT NULL DEFAULT ''
+        );"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS google_messages (
+            message_id TEXT PRIMARY KEY,         -- Gmail message id: processed at most once
+            thread_id TEXT NOT NULL DEFAULT '',
+            history_id TEXT NOT NULL DEFAULT '',
+            internal_date INTEGER NOT NULL DEFAULT 0,
+            classification TEXT NOT NULL DEFAULT '',
+            proposal_ids TEXT NOT NULL DEFAULT '[]',
+            processed_at INTEGER NOT NULL
+        );"""
+    )
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS integration_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at INTEGER NOT NULL,
+            service TEXT NOT NULL,     -- oauth | calendar | gmail | pubsub | webhook | ingest
+            action TEXT NOT NULL,
+            outcome TEXT NOT NULL,     -- ok | error | retry | skipped
+            detail TEXT NOT NULL DEFAULT ''
+        );"""
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_integration_log_at ON integration_log(at);")
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS integration_jobs (
+            job_key TEXT PRIMARY KEY,   -- idempotent: one pending job per key
+            kind TEXT NOT NULL,
+            payload TEXT NOT NULL DEFAULT '{}',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL
+        );"""
     )
