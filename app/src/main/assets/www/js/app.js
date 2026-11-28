@@ -47,7 +47,7 @@
   }
 
   /* ================= naviqasiya ================= */
-  const ALL_VIEWS = ['dash', 'chat', 'plan', 'ftr', 'clip', 'conn', 'rem', 'mem', 'prj', 'sys', 'set'];
+  const ALL_VIEWS = ['dash', 'chat', 'plan', 'asst', 'ftr', 'clip', 'conn', 'rem', 'mem', 'prj', 'sys', 'set'];
   function go(v) {
     S.view = v;
     document.querySelectorAll('.nav[data-v]').forEach(b => {
@@ -210,6 +210,7 @@
     if (S.view === 'mem') renderMem();
     if (S.view === 'prj') renderPrj();
     if (window.CgUI && ['plan', 'ftr', 'clip', 'conn', 'set'].indexOf(S.view) >= 0) window.CgUI.render(S.view);
+    if (window.CgAssistant && S.view === 'asst') window.CgAssistant.render();
     if (S.view === 'sys') renderSystemMonitor();
   }
   store.on(() => { renderAll(); });

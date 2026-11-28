@@ -3,7 +3,8 @@ import { CalendarDays, Check, Lock, Pencil, Plus, Sparkles, Trash2, Unlock, Wand
 import { AppConfig, EventItem, PlanBlock, Priority, ReminderItem, TaskItem } from "../types";
 import { api, errText } from "../services/api";
 import { Language } from "../services/i18n";
-import { AgendaItem, applyPlan, fmtClock, fmtMinutes, fmtWhen, ParseResult, Plan, Planner, prefsFrom, schedule, understand } from "../services/planner";
+import { applyOps, Intel, learnedDurations, PlanData } from "../services/intelligence";
+import { AgendaItem, fmtClock, fmtMinutes, fmtWhen, ParseResult, Plan, Planner, prefsFrom, schedule, understand } from "../services/planner";
 
 interface Props {
   lang: Language;
@@ -12,6 +13,7 @@ interface Props {
   events: EventItem[];
   blocks: PlanBlock[];
   reminders: ReminderItem[];
+  data: PlanData;
   onChanged: () => void;
   toast: (type: "info" | "success" | "warning" | "error", text: string) => void;
 }
@@ -61,7 +63,7 @@ const fromInput = (s: string): number | null => (s ? new Date(s).getTime() : nul
 const PRIOS: Priority[] = ["urgent", "high", "medium", "low"];
 const CATS = ["study", "work", "personal", "health", "home", "finance", "social", "general"];
 
-export const PlannerView: React.FC<Props> = ({ lang, config, tasks, events, blocks, reminders, onChanged, toast }) => {
+export const PlannerView: React.FC<Props> = ({ lang, config, tasks, events, blocks, reminders, data: planData, onChanged, toast }) => {
   const t = L[lang];
   const prefs = prefsFrom(config);
   const [tab, setTab] = useState<Tab>("today");
@@ -111,7 +113,7 @@ export const PlannerView: React.FC<Props> = ({ lang, config, tasks, events, bloc
       );
       const rems: any[] = [];
       for (const tk of savedTasks) rems.push(...Planner.deadlineReminders(tk, Date.now(), prefs, lang));
-      for (const ev of savedEvents) if (ev.start_at > Date.now()) rems.push(Planner.eventReminder(ev, prefs, lang));
+      for (const ev of savedEvents) rems.push(...Planner.eventReminders(ev, Date.now(), prefs, lang));
       if (rems.length) await api.saveMany("reminders", rems);
       toast("success", `${t.saved}: ${savedTasks.length} + ${savedEvents.length}`);
       setParsed(null);
@@ -123,11 +125,14 @@ export const PlannerView: React.FC<Props> = ({ lang, config, tasks, events, bloc
   };
 
   // ---------- planning ----------
-  const makePlan = (opts = planOpts) => setPlan(schedule(tasks, events, blocks, prefs, lang, opts));
+  // Durations learned from execution history (stated estimates are never overwritten).
+  const learned = learnedDurations(planData, prefs, lang);
+  const makePlan = (opts = planOpts) => setPlan(schedule(tasks, events, blocks, prefs, lang, { ...opts, durations: learned.durations }));
   const acceptPlan = async () => {
     if (!plan) return;
     try {
-      await applyPlan(plan, tasks, lang, prefs);
+      // Blocks, reminders and an undoable revision, built by the shared engine.
+      await applyOps(Intel.planOps(plan, tasks, { prefs, lang, now: Date.now(), blocks }));
       toast("success", t.planSaved);
       setPlan(null);
       setPlanOpts(NO_OPTS);
@@ -177,7 +182,8 @@ export const PlannerView: React.FC<Props> = ({ lang, config, tasks, events, bloc
   const saveEvent = async () => {
     if (!editEvent?.title?.trim() || !editEvent.start_at) return;
     const saved = await api.save<EventItem>("events", editEvent);
-    if (saved.start_at > Date.now() || saved.recurrence) await api.save("reminders", Planner.eventReminder(saved, prefs, lang));
+    const evRems = Planner.eventReminders(saved, Date.now(), prefs, lang);
+    if (evRems.length) await api.saveMany("reminders", evRems);
     setEditEvent(null);
     onChanged();
   };
@@ -188,7 +194,22 @@ export const PlannerView: React.FC<Props> = ({ lang, config, tasks, events, bloc
     onChanged();
   };
   const blockAction = async (b: PlanBlock, patch: Partial<PlanBlock>) => {
-    await api.save("plan_blocks", { id: b.id, ...patch });
+    const tk = taskById[b.task_id];
+    if (patch.status === "done") {
+      // The actual duration is recorded only as the user states it (it feeds learning).
+      const planned = Math.round((b.end_at - b.start_at) / 60000);
+      const ans = window.prompt(lang === "en" ? "How many minutes did it actually take? (empty = don't record)" : "Faktiki neçə dəqiqə çəkdi? (boş = qeyd etmə)", String(planned));
+      if (ans === null) return;
+      const mins = ans.trim() && !isNaN(+ans) && +ans > 0 ? Math.round(+ans) : undefined;
+      await applyOps(Intel.completeSessionOps(b, tk || { id: b.task_id }, { now: Date.now(), actual_minutes: mins }));
+    } else if (patch.status === "skipped") {
+      await applyOps(Intel.missSessionOps(b, tk || { id: b.task_id }, { now: Date.now() }));
+      // Offer a targeted re-plan of exactly the missed time.
+      const r = Intel.replan({ type: "session_missed", id: b.id }, { ...planData, blocks: blocks.map((x) => (x.id === b.id ? { ...x, status: "skipped" } : x)) }, Date.now(), { prefs, lang, durations: learned.durations });
+      if (r.plan.add.length) setPlan(r.plan);
+    } else {
+      await api.save("plan_blocks", { id: b.id, ...patch });
+    }
     onChanged();
   };
   const saveBlockEdit = async () => {

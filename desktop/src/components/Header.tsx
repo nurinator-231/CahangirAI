@@ -47,6 +47,7 @@ export const Header: React.FC<HeaderProps> = ({
   const viewTitles: Record<ActiveView, { title: string; subtitle: string }> = {
     dashboard: { title: t.dashTitle, subtitle: t.dashSubtitle },
     planner: { title: t.plannerTitle, subtitle: t.plannerSubtitle },
+    assistant: { title: t.assistantTitle, subtitle: t.assistantSubtitle },
     ai: { title: t.aiTitle, subtitle: t.aiSubtitle },
     connect: { title: t.connectTitle, subtitle: t.connectSubtitle },
     "file-transfer": { title: t.ftTitle, subtitle: t.ftSubtitle },

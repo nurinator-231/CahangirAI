@@ -2,7 +2,7 @@
 // the Android app runs, so plans are identical on both devices.
 // @ts-ignore - plain JS module shared with the Android WebView
 import * as PlannerModule from "../../../shared/planner/planner.js";
-import { EventItem, PlanBlock, ReminderItem, TaskItem } from "../types";
+import { EventItem, PlanBlock, TaskItem } from "../types";
 import { api, errText } from "./api";
 
 export interface ParsedTask {
@@ -103,24 +103,12 @@ export async function understand(text: string, useAi: boolean, lang: "az" | "en"
   }
 }
 
-export function schedule(tasks: TaskItem[], events: EventItem[], blocks: PlanBlock[], prefs: any, lang: string, opts: { allowLate?: string[]; extendMinutes?: number; release?: string[]; boost?: string[] } = {}): Plan {
-  return Planner.schedule({ tasks, events, blocks, now: Date.now(), prefs, lang, allowLate: opts.allowLate || [], extendMinutes: opts.extendMinutes || 0, release: opts.release || [], boost: opts.boost || [] });
+export function schedule(tasks: TaskItem[], events: EventItem[], blocks: PlanBlock[], prefs: any, lang: string, opts: { allowLate?: string[]; extendMinutes?: number; release?: string[]; boost?: string[]; durations?: Record<string, number> } = {}): Plan {
+  return Planner.schedule({ tasks, events, blocks, now: Date.now(), prefs, lang, allowLate: opts.allowLate || [], extendMinutes: opts.extendMinutes || 0, release: opts.release || [], boost: opts.boost || [], durations: opts.durations || {} });
 }
 
-/** Writes an accepted plan: new blocks, removed blocks, and their reminders. */
-export async function applyPlan(plan: Plan, tasks: TaskItem[], lang: string, prefs: any) {
-  const byId: Record<string, TaskItem> = Object.fromEntries(tasks.map((t) => [t.id, t]));
-  for (const id of plan.remove) {
-    await api.remove("plan_blocks", id);
-    await api.remove("reminders", "rem_blk_" + id.replace(/[^A-Za-z0-9_-]/g, ""));
-  }
-  if (plan.add.length) await api.saveMany("plan_blocks", plan.add);
-  const reminders: Partial<ReminderItem>[] = [];
-  for (const b of plan.add) reminders.push(Planner.blockReminder(b, byId[b.task_id], prefs, lang));
-  const touched = new Set(plan.add.map((b) => b.task_id));
-  for (const id of touched) if (byId[id]) reminders.push(...Planner.deadlineReminders(byId[id], Date.now(), prefs, lang));
-  if (reminders.length) await api.saveMany("reminders", reminders);
-}
+// Accepting a plan is done with Intel.planOps (services/intelligence.ts): blocks,
+// reminders and an undoable plan revision, built by the shared engine.
 
 export const fmtWhen = (ms: number, lang: string) => Planner.fmtWhen(ms, lang);
 export const fmtMinutes = (m: number, lang: string) => Planner.fmtMinutes(m, lang);

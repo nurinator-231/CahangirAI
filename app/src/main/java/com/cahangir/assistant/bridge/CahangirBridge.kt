@@ -238,6 +238,36 @@ class CahangirBridge(
         JSONObject().put("status", c).put("body", try { JSONObject(t) } catch (_: Exception) { JSONObject().put("detail", t.take(300)) })
     }
 
+    // ---------------- Server features: Google, proposals, ingestion ----------------
+    /** Allow-listed authenticated server call (see SyncApiClient.allowedApiPath). */
+    @JavascriptInterface
+    fun serverApi(reqId: String, method: String, path: String, bodyJson: String) = async(reqId) {
+        if (!security.isConfigured) throw Exception("Server qoşulmayıb")
+        val (c, t) = SyncApiClient.apiCall(security.serverUrl, security.deviceToken, method.uppercase(), path, bodyJson.ifBlank { null })
+        JSONObject().put("status", c).put("body", try { JSONObject(t) } catch (_: Exception) {
+            try { org.json.JSONArray(t) } catch (_: Exception) { JSONObject().put("detail", t.take(300)) }
+        })
+    }
+
+    /** Uploads an audio file chosen in the WebView (base64) for local transcription on the server. */
+    @JavascriptInterface
+    fun ingestAudio(reqId: String, filename: String, base64: String) = async(reqId) {
+        if (!security.isConfigured) throw Exception("Server qoşulmayıb")
+        val data = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+        require(data.size <= 25 * 1024 * 1024) { "Fayl çox böyükdür (maks. 25 MB)" }
+        val name = java.net.URLEncoder.encode(filename.take(200), "UTF-8")
+        val (c, t) = SyncApiClient.uploadRaw(security.serverUrl, security.deviceToken, "/api/ingest/audio?filename=$name", data)
+        JSONObject().put("status", c).put("body", try { JSONObject(t) } catch (_: Exception) { JSONObject().put("detail", t.take(300)) })
+    }
+
+    /** Opens Google's consent page in the browser (only that host). */
+    @JavascriptInterface
+    fun openGoogleConsent(url: String) = mainHandler.post {
+        if (url.startsWith("https://accounts.google.com/")) {
+            activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }
+    }.let { }
+
     // ---------------- P2P file transfer ----------------
     @JavascriptInterface
     fun getP2pServerStatus(): String = JSONObject()

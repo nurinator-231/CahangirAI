@@ -81,12 +81,20 @@ def _store(source_type: str, title: str, text: str, detail: str, device_id: str,
 class TextIn(BaseModel):
     text: str = Field(min_length=1, max_length=100000)
     title: str = Field("", max_length=500)
+    # "txt" when the text is the content of a file the device read itself (Android
+    # WebView reads the picked file locally); keeps the file as the traceable source.
+    kind: str = Field("text", pattern="^(text|txt)$")
+    filename: str = Field("", max_length=255)
 
 
 @router.post("/text")
 def ingest_text(req: TextIn, device_id: str = Depends(verify_device_token)):
     text = decode_text(req.text.encode("utf-8"))
-    row, dup = _store("text", req.title or text[:60], text, "typed text", device_id)
+    if req.kind == "txt":
+        name = os.path.basename(req.filename or req.title or "upload.txt")
+        row, dup = _store("txt", name, text, "file read on device", device_id, "file:" + name)
+    else:
+        row, dup = _store("text", req.title or text[:60], text, "typed text", device_id)
     return {"source": row, "duplicate": dup, "text": row["content"], "truncated": len(text) > 100000}
 
 

@@ -465,3 +465,46 @@ test('DST transitions (America/New_York) keep wall-clock times', { skip: process
   const rem = P.nextDue(new Date(2027, 2, 13, 8, 0).getTime(), { type: 'daily' }, new Date(2027, 2, 13, 9).getTime());
   assert.equal(new Date(rem).getHours(), 8);
 });
+
+// ---------------------------------------------------------------- operation builders
+test('plan ops create blocks, reminders and an undoable revision', () => {
+  const d = universityWeek();
+  const plan = P.schedule({ tasks: d.tasks, events: d.events, blocks: [], now: NOW, prefs: PREFS, lang: 'en' });
+  const ops = I.planOps(plan, d.tasks, { now: NOW, prefs: PREFS, lang: 'en', blocks: [] });
+  assert.equal(ops.upsert.plan_blocks.length, plan.add.length);
+  assert.ok(ops.upsert.reminders.some((r) => r.id.startsWith('rem_blk_')) && ops.upsert.reminders.some((r) => r.id.startsWith('rem_dl_')));
+  const rev = ops.upsert.plan_revisions[0];
+  const u = I.undoOps(rev, plan.add, d.tasks, { now: NOW });
+  assert.equal(u.remove.plan_blocks.length, plan.add.length);
+  assert.deepEqual(u.upsert.plan_revisions, [{ id: rev.id, reverted: 1 }]);
+});
+
+test('session and task completion ops record execution only from what the user stated', () => {
+  const t = { id: 't', title: 'Essay', category: 'study', estimated_minutes: 120 };
+  const b = { id: 'b1', task_id: 't', start_at: NOW, end_at: NOW + 60 * MIN };
+  const done = I.completeSessionOps(b, t, { now: NOW + 70 * MIN, actual_minutes: 75 });
+  assert.equal(done.upsert.execution_logs[0].actual_minutes, 75);
+  assert.equal(done.upsert.execution_logs[0].estimate_minutes, 60);
+  const plain = I.completeSessionOps(b, t, { now: NOW + 70 * MIN });
+  assert.equal(plain.upsert.execution_logs[0].actual_minutes, null, 'no invented duration');
+  const miss = I.missSessionOps(b, t, { now: NOW + 70 * MIN });
+  assert.equal(miss.upsert.plan_blocks[0].status, 'skipped');
+  const ct = I.completeTaskOps(t, { reminders: [{ id: 'r', task_id: 't', done: 0 }], blocks: [Object.assign({}, b, { start_at: NOW + DAY, end_at: NOW + DAY + HOUR })] }, { now: NOW });
+  assert.equal(ct.upsert.tasks[0].status, 'done');
+  assert.deepEqual(ct.remove.plan_blocks, ['b1']);
+});
+
+test('proposal ops: ingest never resets existing proposals; accept is deterministic across devices', () => {
+  const r = I.ingestText('Pay rent by Friday, 10 min. Dentist tomorrow at 9 AM.', { id: 'src_x', source_type: 'txt' }, {}, NOW, { lang: 'en' });
+  const ops = I.ingestOps(r, { id: 'src_x', source_type: 'txt' }, []);
+  assert.equal(ops.upsert.proposals.length, 2);
+  const again = I.ingestOps(r, { id: 'src_x' }, ops.upsert.proposals.map((p) => Object.assign({}, p, { status: 'accepted' })));
+  assert.equal((again.upsert.proposals || []).length, 0);
+  const ev = ops.upsert.proposals.find((p) => p.kind === 'event');
+  const a1 = I.acceptProposalOps(ev, {}, { now: NOW, lang: 'en' }), a2 = I.acceptProposalOps(ev, {}, { now: NOW + 5000, lang: 'en' });
+  assert.equal(a1.entity_id, a2.entity_id);
+  assert.equal(a1.ops.upsert.events[0].source, 'txt');
+  assert.equal(a1.ops.upsert.proposals[0].status, 'accepted');
+  assert.ok(a1.ops.upsert.reminders.length >= 1);
+  assert.equal(I.acceptProposalOps({ id: 'p', kind: 'cancellation' }).needs_server, true);
+});

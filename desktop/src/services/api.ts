@@ -15,7 +15,8 @@ import {
   TransferItem,
 } from "../types";
 
-export type EntityName = "reminders" | "memories" | "projects" | "tasks" | "events" | "plan_blocks" | "clipboard_items";
+export type EntityName = "reminders" | "memories" | "projects" | "tasks" | "events" | "plan_blocks" | "clipboard_items"
+  | "execution_logs" | "preferences" | "plan_revisions" | "proposals" | "sources";
 
 /** Error text from a rejected Tauri command. */
 export const errText = (e: any): string => (typeof e === "string" ? e : e?.message || JSON.stringify(e));
@@ -69,6 +70,13 @@ export const api = {
     invoke("ai_chat", { messages, context }),
   aiParse: (text: string, nowLocal: string, tzOffsetMinutes: number, weekday: string): Promise<{ status: number; body: any }> =>
     invoke("ai_parse", { text, nowLocal, tzOffsetMinutes, weekday }),
+
+  // Server features: Google, proposals, ingestion (allow-listed paths only, see lib.rs)
+  serverApi: (method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: any, query?: Record<string, any>): Promise<{ status: number; body: any }> =>
+    invoke("server_api", { method, path, body: body ?? null, query: query ?? null }),
+  ingestFile: (path: string, kind: "txt" | "audio"): Promise<{ status: number; body: any }> => invoke("ingest_file", { path, kind }),
+  pickIngestFile: (kind: "txt" | "audio"): Promise<string | null> => invoke("pick_ingest_file", { kind }),
+  openGoogleConsent: (url: string): Promise<void> => invoke("open_google_consent", { url }),
 
   // File transfer
   pingPeer: (peerIp: string, peerPort: number): Promise<any> => invoke("ping_peer", { peerIp, peerPort }),

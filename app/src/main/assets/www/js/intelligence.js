@@ -1099,7 +1099,143 @@
     };
   }
 
+
+  /* ------------------------------------------------------------------ *
+   * 10. Operation builders (shared by both apps; storage-agnostic)
+   * Every user action becomes {upsert: {entity: [rows]}, remove: {entity: [ids]}}; the
+   * app applies it to its local store (which then syncs). Keeping this here means the
+   * Windows and Android apps cannot drift apart in what an action does.
+   * ------------------------------------------------------------------ */
+  function newOps() { return { upsert: {}, remove: {} }; }
+  function up(ops, entity, row) { (ops.upsert[entity] = ops.upsert[entity] || []).push(row); return ops; }
+  function rm(ops, entity, id) { (ops.remove[entity] = ops.remove[entity] || []).push(id); return ops; }
+  function safeId(s) { return String(s).replace(/[^A-Za-z0-9_-]/g, ''); }
+
+  /** Accepting a plan: blocks + reminders + a revision record (for undo). */
+  function planOps(plan, tasks, ctx) {
+    ctx = ctx || {};
+    var prefs = prefsOf(ctx.prefs), lang = ctx.lang || 'az', nowMs = nowOf(ctx.now);
+    var byId = {}; (tasks || []).forEach(function (t) { byId[t.id] = t; });
+    var ops = newOps();
+    var removedBlocks = (ctx.blocks || []).filter(function (b) { return plan.remove.indexOf(b.id) >= 0; });
+    plan.remove.forEach(function (id) { rm(ops, 'plan_blocks', id); rm(ops, 'reminders', 'rem_blk_' + safeId(id)); });
+    var touched = {};
+    plan.add.forEach(function (b) {
+      up(ops, 'plan_blocks', b);
+      var r = P.blockReminder(b, byId[b.task_id], prefs, lang);
+      if (r.due > nowMs) up(ops, 'reminders', r);
+      touched[b.task_id] = 1;
+    });
+    Object.keys(touched).forEach(function (id) { if (byId[id]) P.deadlineReminders(byId[id], nowMs, prefs, lang).forEach(function (r) { up(ops, 'reminders', r); }); });
+    var rev = ctx.revision || { id: 'rev_' + hashStr('plan|' + nowMs + '|' + plan.add.map(function (b) { return b.id; }).join(',')), trigger: 'plan', reverted: 0,
+      summary: T(lang, plan.add.length + ' session(s) planned, ' + plan.remove.length + ' moved/removed.', plan.add.length + ' sessiya planlaşdırıldı, ' + plan.remove.length + ' köçürüldü/silindi.'),
+      changes: JSON.stringify({ added: plan.add, removed: removedBlocks, updated: [] }) };
+    if (plan.add.length || plan.remove.length || (ctx.updated_blocks || []).length) {
+      (ctx.updated_blocks || []).forEach(function (b) { up(ops, 'plan_blocks', b); });
+      up(ops, 'plan_revisions', rev);
+    }
+    return ops;
+  }
+
+  /** Undo a revision (see undoRevision) including reminders of restored sessions. */
+  function undoOps(revision, blocks, tasks, ctx) {
+    ctx = ctx || {};
+    var prefs = prefsOf(ctx.prefs), lang = ctx.lang || 'az', nowMs = nowOf(ctx.now);
+    var byId = {}; (tasks || []).forEach(function (t) { byId[t.id] = t; });
+    var u = undoRevision(revision, blocks);
+    var ops = newOps();
+    u.deletes.forEach(function (id) { rm(ops, 'plan_blocks', id); rm(ops, 'reminders', 'rem_blk_' + safeId(id)); });
+    u.upserts.forEach(function (b) {
+      up(ops, 'plan_blocks', b);
+      var r = P.blockReminder(b, byId[b.task_id], prefs, lang);
+      if (b.status !== 'done' && b.status !== 'skipped' && r.due > nowMs) up(ops, 'reminders', r);
+    });
+    up(ops, 'plan_revisions', { id: revision.id, reverted: 1 });
+    ops.skipped = u.skipped;
+    return ops;
+  }
+
+  /** A work session was done: marks it and records how long it really took. */
+  function completeSessionOps(block, task, o) {
+    o = o || {};
+    var ops = newOps(), nowMs = nowOf(o.now);
+    var actualEnd = o.actual_end != null ? o.actual_end : null, actualStart = o.actual_start != null ? o.actual_start : null;
+    up(ops, 'plan_blocks', { id: block.id, status: 'done' });
+    rm(ops, 'reminders', 'rem_blk_' + safeId(block.id));
+    // Duration is recorded only if the user said it (minutes, or start/stop). Otherwise
+    // the record is kept for completion statistics but not used for duration learning.
+    var rec = executionRecord({ task: task, block: block, outcome: o.outcome || 'completed', actual_minutes: o.actual_minutes,
+      actual_start: actualStart, actual_end: actualEnd, interruptions: o.interruptions, difficulty: o.difficulty, delay_reason: o.delay_reason, now: nowMs });
+    up(ops, 'execution_logs', rec);
+    return ops;
+  }
+  function missSessionOps(block, task, o) {
+    o = o || {};
+    var ops = newOps();
+    up(ops, 'plan_blocks', { id: block.id, status: 'skipped' });
+    rm(ops, 'reminders', 'rem_blk_' + safeId(block.id));
+    up(ops, 'execution_logs', executionRecord({ task: task, block: block, outcome: 'missed', delay_reason: o.reason || '', now: nowOf(o.now) }));
+    return ops;
+  }
+  /** Completing a task: status, its reminders done, its future sessions removed. */
+  function completeTaskOps(task, data, o) {
+    o = o || {};
+    var nowMs = nowOf(o.now), ops = newOps();
+    up(ops, 'tasks', { id: task.id, status: 'done', completed_at: nowMs });
+    (data.reminders || []).forEach(function (r) { if (r.task_id === task.id && !r.done && !r.deleted) up(ops, 'reminders', { id: r.id, done: 1 }); });
+    (data.blocks || []).forEach(function (b) { if (b.task_id === task.id && !b.deleted && b.status !== 'done' && b.start_at > nowMs && !b.locked) { rm(ops, 'plan_blocks', b.id); rm(ops, 'reminders', 'rem_blk_' + safeId(b.id)); } });
+    if (o.actual_minutes != null) up(ops, 'execution_logs', executionRecord({ task: task, outcome: 'completed', actual_minutes: o.actual_minutes, estimate_minutes: task.estimated_minutes, now: nowMs }));
+    return ops;
+  }
+
+  /** New proposals from an ingestion result (existing proposals are never reset). */
+  function ingestOps(result, source, existingProposals) {
+    var have = {}; (existingProposals || []).forEach(function (p) { have[p.id] = 1; have['fp:' + p.fingerprint] = 1; });
+    var ops = newOps();
+    if (source && source.id) up(ops, 'sources', { id: source.id, status: 'parsed', detail: result.candidates.length + ' candidate(s)' });
+    proposalRecords(result, source).forEach(function (p) { if (!have[p.id] && !have['fp:' + p.fingerprint]) up(ops, 'proposals', p); });
+    return ops;
+  }
+
+  /** Accepting a task/event proposal locally (deterministic ids: accepting the same
+   *  proposal on two devices yields one item). Changes to existing commitments and
+   *  Gmail cancellations go through the server (needs_server). */
+  function acceptProposalOps(proposal, overrides, ctx) {
+    ctx = ctx || {};
+    var prefs = prefsOf(ctx.prefs), lang = ctx.lang || 'az', nowMs = nowOf(ctx.now);
+    var payload = Object.assign({}, jsonVal(proposal.payload) || {}, overrides || {});
+    var ops = newOps();
+    if (proposal.kind !== 'task' && proposal.kind !== 'event') return { needs_server: true, ops: ops };
+    var src = { source: proposal.source_type || 'text', source_ref: proposal.source_ref || proposal.source_id || '', confidence: proposal.confidence };
+    var id;
+    if (proposal.kind === 'task') {
+      if (!String(payload.title || '').trim()) return { error: 'title', ops: ops };
+      id = 'tsk_' + hashStr(proposal.id) + hashStr('t' + proposal.id);
+      var t = Object.assign({ id: id, title: payload.title, description: payload.description || '', category: payload.category || 'general', priority: payload.priority || 'medium',
+        deadline: payload.deadline != null ? payload.deadline : null, estimated_minutes: payload.estimated_minutes != null ? payload.estimated_minutes : null, status: 'todo' }, src);
+      up(ops, 'tasks', t);
+      P.deadlineReminders(t, nowMs, prefs, lang).forEach(function (r) { up(ops, 'reminders', r); });
+    } else {
+      if (!payload.start_at) return { error: 'start_at', ops: ops };
+      id = 'evt_' + hashStr(proposal.id) + hashStr('e' + proposal.id);
+      var end = payload.end_at || (payload.duration_minutes ? payload.start_at + payload.duration_minutes * MIN : null);
+      var e = Object.assign({ id: id, title: payload.title, start_at: payload.start_at, end_at: end, all_day: payload.all_day || 0, location: payload.location || '',
+        recurrence: payload.recurrence ? (typeof payload.recurrence === 'string' ? payload.recurrence : JSON.stringify(payload.recurrence)) : null,
+        confirmed: 1, status: 'confirmed', ical_uid: payload.ical_uid || '' }, src);
+      up(ops, 'events', e);
+      P.eventReminders(e, nowMs, prefs, lang).forEach(function (r) { up(ops, 'reminders', r); });
+    }
+    up(ops, 'proposals', { id: proposal.id, status: 'accepted', resolved_entity_id: id });
+    return { ops: ops, entity_id: id };
+  }
+  function rejectProposalOps(proposal) { return up(newOps(), 'proposals', { id: proposal.id, status: 'rejected' }); }
+
+  /** Inspectable, resettable learning: preference rows. */
+  function preferenceOps(key, value) { return up(newOps(), 'preferences', { id: 'prf_' + safeId(key), key: key, value: JSON.stringify(value) }); }
+
   var api = {
+    planOps: planOps, undoOps: undoOps, completeSessionOps: completeSessionOps, missSessionOps: missSessionOps, completeTaskOps: completeTaskOps,
+    ingestOps: ingestOps, acceptProposalOps: acceptProposalOps, rejectProposalOps: rejectProposalOps, preferenceOps: preferenceOps,
     INTEL_DEFAULTS: INTEL_DEFAULTS, WEIGHTS: WEIGHTS, PRIO_WEIGHTS: PRIO_WEIGHTS,
     analyzeTask: analyzeTask, decompose: decompose, subtaskRecords: subtaskRecords,
     calibrate: calibrate, estimateDuration: estimateDuration, scheduleDurations: scheduleDurations, executionRecord: executionRecord, learningReport: learningReport,

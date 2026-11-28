@@ -14,6 +14,8 @@ import { RemindersView } from "./components/RemindersView";
 import { SystemMonitorView } from "./components/SystemMonitorView";
 import { SettingsView } from "./components/SettingsView";
 import { PlannerView } from "./components/PlannerView";
+import { AssistantView } from "./components/AssistantView";
+import { loadPlanData, PlanData } from "./services/intelligence";
 import { Toast } from "./components/Toast";
 import {
   ActiveView, AppConfig, DeviceItem, EventItem, MemoryItem, PlanBlock, ProjectItem, ReminderItem,
@@ -40,6 +42,7 @@ export function App() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [blocks, setBlocks] = useState<PlanBlock[]>([]);
+  const [planData, setPlanData] = useState<PlanData>({ tasks: [], events: [], blocks: [], reminders: [], execution_logs: [], preferences: [], plan_revisions: [], proposals: [] });
   const [devices, setDevices] = useState<DeviceItem[]>([]);
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
@@ -57,8 +60,8 @@ export function App() {
   const removeToast = (id: string) => setToasts((prev) => prev.filter((t) => t.id !== id));
 
   const refreshPlanner = useCallback(async () => {
-    const [t, e, b, r] = await Promise.all([api.getTasks(), api.getEvents(), api.getBlocks(), api.getReminders(false)]);
-    setTasks(t); setEvents(e); setBlocks(b); setReminders(r);
+    const d = await loadPlanData();
+    setTasks(d.tasks); setEvents(d.events); setBlocks(d.blocks); setReminders(d.reminders); setPlanData(d);
   }, []);
   const refreshMemories = useCallback(async () => setMemories(await api.getMemories(false)), []);
   const refreshReminders = useCallback(async () => setReminders(await api.getReminders(false)), []);
@@ -181,8 +184,9 @@ export function App() {
             devicesCount={devices.filter((d) => d.is_revoked === 0).length} metrics={metrics} transfers={transfers} />
         )}
         {activeView === "planner" && (
-          <PlannerView lang={lang} config={config} tasks={tasks} events={events} blocks={blocks} reminders={reminders} onChanged={refreshPlanner} toast={addToast} />
+          <PlannerView lang={lang} config={config} tasks={tasks} events={events} blocks={blocks} reminders={reminders} data={planData} onChanged={refreshPlanner} toast={addToast} />
         )}
+        {activeView === "assistant" && <AssistantView lang={lang} config={config} data={planData} onChanged={refreshPlanner} toast={addToast} />}
         {activeView === "ai" && <AiChatView lang={lang} onActionTriggered={refreshAll} />}
         {activeView === "connect" && (
           <ConnectView lang={lang} devices={devices} onRefreshDevices={refreshDevices} setActiveView={setActiveView} setSelectedPeerIp={setSelectedPeerIp} />

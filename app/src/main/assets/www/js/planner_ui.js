@@ -4,6 +4,7 @@
 (function (root) {
   'use strict';
   const P = root.CahangirPlanner;
+  const I = root.CahangirIntelligence;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const NATIVE = !!(root.CahangirBridge && root.CahangirBridge.listEntities);
@@ -36,7 +37,14 @@
   function del(e, id) { if (NATIVE) return root.CahangirBridge.deleteEntity(e, id); const r = (mem[e] || []).find(x => x.id === id); if (r) r.deleted = 1; return !!r; }
   const settings = () => (root.__cg && root.__cg.store ? root.__cg.store.settings : {});
   const prefs = () => ({ dayStart: settings().plannerDayStart || '08:00', dayEnd: settings().plannerDayEnd || '22:00' });
-  const data = () => ({ tasks: list('tasks'), events: list('events'), blocks: list('plan_blocks'), reminders: list('reminders') });
+  const data = () => ({ tasks: list('tasks'), events: list('events'), blocks: list('plan_blocks'), reminders: list('reminders'),
+    execution_logs: list('execution_logs'), preferences: list('preferences'), plan_revisions: list('plan_revisions'), proposals: list('proposals') });
+  /** Applies operations built by the shared engine (intelligence.js): removals, then upserts. */
+  function applyOps(ops) {
+    Object.keys(ops.remove || {}).forEach(e => (ops.remove[e] || []).forEach(id => del(e, id)));
+    Object.keys(ops.upsert || {}).forEach(e => { if ((ops.upsert[e] || []).length) saveMany(e, ops.upsert[e]); });
+  }
+  const learned = () => I.scheduleDurations(list('tasks'), list('execution_logs'), list('preferences'), { prefs: prefs(), lang: L });
 
   function toInput(ms) {
     if (!ms) return '';
@@ -45,6 +53,8 @@
   }
   const fromInput = s => (s ? new Date(s).getTime() : null);
   const prioLabel = { urgent: 'təcili', high: 'yüksək', medium: 'orta', low: 'aşağı' };
+  // Shared with assistant_ui.js (same store, same shared-engine operations).
+  root.__cgData = { list, save, saveMany, del, prefs, data, applyOps, learned, esc, toInput, fromInput, NATIVE };
 
   /* ---------------- planner state ---------------- */
   const UI = { tab: 'today', parsed: null, plan: null, opts: { allowLate: [], extendMinutes: 0, release: [], boost: [] }, aiAvailable: null, weekOffset: 0 };
@@ -118,7 +128,7 @@
     const events = saveMany('events', p.events.filter(e => e.title && e.start_at).map(e => ({ title: e.title, start_at: e.start_at, end_at: e.end_at, recurrence: e.recurrence ? JSON.stringify(e.recurrence) : null, confirmed: 1, source: p.source })));
     const rems = [];
     tasks.forEach(t => rems.push.apply(rems, P.deadlineReminders(t, Date.now(), prefs(), L)));
-    events.forEach(e => { if (e.start_at > Date.now() || e.recurrence) rems.push(P.eventReminder(e, prefs(), L)); });
+    events.forEach(e => rems.push.apply(rems, P.eventReminders(e, Date.now(), prefs(), L)));
     saveMany('reminders', rems);
     toast('Saxlanıldı: ' + tasks.length + ' tapşırıq, ' + events.length + ' öhdəlik');
     UI.parsed = null; $('plText').value = '';
@@ -127,7 +137,8 @@
 
   function makePlan() {
     const d = data();
-    UI.plan = P.schedule({ tasks: d.tasks, events: d.events, blocks: d.blocks, now: Date.now(), prefs: prefs(), lang: L, allowLate: UI.opts.allowLate, extendMinutes: UI.opts.extendMinutes, release: UI.opts.release, boost: UI.opts.boost });
+    // Durations learned from execution history (stated estimates are never overwritten).
+    UI.plan = P.schedule({ tasks: d.tasks, events: d.events, blocks: d.blocks, now: Date.now(), prefs: prefs(), lang: L, allowLate: UI.opts.allowLate, extendMinutes: UI.opts.extendMinutes, release: UI.opts.release, boost: UI.opts.boost, durations: learned().durations });
     renderPlan();
   }
 
@@ -162,12 +173,8 @@
   }
 
   function acceptPlan() {
-    const pl = UI.plan; const tasks = list('tasks'); const byId = Object.fromEntries(tasks.map(t => [t.id, t]));
-    pl.remove.forEach(id => { del('plan_blocks', id); del('reminders', 'rem_blk_' + id.replace(/[^A-Za-z0-9_-]/g, '')); });
-    saveMany('plan_blocks', pl.add);
-    const rems = pl.add.map(b => P.blockReminder(b, byId[b.task_id], prefs(), L));
-    Array.from(new Set(pl.add.map(b => b.task_id))).forEach(id => { if (byId[id]) rems.push.apply(rems, P.deadlineReminders(byId[id], Date.now(), prefs(), L)); });
-    saveMany('reminders', rems);
+    // Blocks, reminders and an undoable plan revision, built by the shared engine.
+    applyOps(I.planOps(UI.plan, list('tasks'), { prefs: prefs(), lang: L, now: Date.now(), blocks: list('plan_blocks') }));
     UI.plan = null; UI.opts = { allowLate: [], extendMinutes: 0, release: [], boost: [] };
     toast('Plan saxlanıldı, xatırlatmalar quruldu');
     renderPlanner();
@@ -282,8 +289,18 @@
       if (t.dataset.wk) { UI.weekOffset += +t.dataset.wk; return renderPlanner(); }
       if (t.dataset.blk) {
         const id = t.dataset.id; const b = list('plan_blocks').find(x => x.id === id); if (!b) return;
-        if (t.dataset.blk === 'done') save('plan_blocks', { id, status: 'done' });
-        else if (t.dataset.blk === 'skip') save('plan_blocks', { id, status: 'skipped' });
+        const task = list('tasks').find(x => x.id === b.task_id) || { id: b.task_id };
+        if (t.dataset.blk === 'done') {
+          // The actual duration is recorded only as the user states it (it feeds learning).
+          const ans = root.prompt('Faktiki neçə dəqiqə çəkdi? (boş = qeyd etmə)', String(Math.round((b.end_at - b.start_at) / 60000)));
+          if (ans === null) return;
+          const mins = ans.trim() && +ans > 0 ? Math.round(+ans) : undefined;
+          applyOps(I.completeSessionOps(b, task, { now: Date.now(), actual_minutes: mins }));
+        } else if (t.dataset.blk === 'skip') {
+          applyOps(I.missSessionOps(b, task, { now: Date.now() }));
+          const r = I.replan({ type: 'session_missed', id: b.id }, Object.assign(data(), { blocks: list('plan_blocks') }), Date.now(), { prefs: prefs(), lang: L, durations: learned().durations });
+          if (r.plan.add.length) { UI.plan = r.plan; renderPlan(); }
+        }
         else save('plan_blocks', { id, locked: b.locked ? 0 : 1 });
         return renderPlanner();
       }

@@ -1,6 +1,7 @@
 export type ActiveView =
   | "dashboard"
   | "planner"
+  | "assistant"
   | "ai"
   | "connect"
   | "file-transfer"
@@ -128,6 +129,16 @@ export interface TaskItem extends Synced {
   project_id: string | null;
   completed_at: number | null;
   source: string;
+  // schema v3 (optional: absent on rows written by older apps)
+  difficulty?: number | null;
+  parent_id?: string | null;
+  depends_on?: string | null;
+  splittable?: number;
+  focus_required?: number;
+  prep_minutes?: number | null;
+  estimate_source?: string;
+  source_ref?: string;
+  confidence?: number;
 }
 
 export interface EventItem extends Synced {
@@ -140,6 +151,16 @@ export interface EventItem extends Synced {
   notes: string;
   source: string;
   confirmed: number;
+  status?: "confirmed" | "tentative" | "cancelled";
+  external_source?: string;
+  external_id?: string;
+  calendar_id?: string;
+  ical_uid?: string;
+  recurring_event_id?: string | null;
+  original_start?: number | null;
+  prep_minutes?: number | null;
+  travel_minutes?: number | null;
+  source_ref?: string;
 }
 
 export interface PlanBlock extends Synced {
@@ -208,4 +229,61 @@ export interface ToastMessage {
   id: string;
   type: "info" | "success" | "warning" | "error";
   text: string;
+}
+
+export interface ExecutionLog extends Synced {
+  task_id: string;
+  block_id: string | null;
+  category: string;
+  outcome: "completed" | "partial" | "missed" | "skipped";
+  estimate_minutes: number | null;
+  planned_minutes: number | null;
+  actual_minutes: number | null;
+  planned_start: number | null;
+  actual_start: number | null;
+  actual_end: number | null;
+  interruptions: number;
+  difficulty_reported: number | null;
+  delay_reason: string;
+  excluded: number;
+}
+
+export interface Preference extends Synced {
+  key: string;
+  value: string | null;
+}
+
+export interface PlanRevision extends Synced {
+  trigger: string;
+  summary: string;
+  changes: string | null;
+  reverted: number;
+  reverts_id: string | null;
+}
+
+export interface Proposal extends Synced {
+  kind: "task" | "event" | "event_update" | "cancellation" | "info";
+  status: "pending" | "accepted" | "rejected" | "superseded";
+  payload: string | null;
+  source_id: string;
+  source_type: string;
+  source_ref: string;
+  excerpt: string;
+  confidence: number;
+  classification: string;
+  match_kind: string;
+  match_entity_id: string | null;
+  reasons: string | null;
+  fingerprint: string;
+  resolved_entity_id: string | null;
+}
+
+export interface SourceItem extends Synced {
+  source_type: string;
+  external_ref: string;
+  title: string;
+  content_hash: string;
+  content: string;
+  status: string;
+  detail: string;
 }

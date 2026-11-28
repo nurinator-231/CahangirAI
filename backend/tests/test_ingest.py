@@ -108,3 +108,9 @@ def test_stt_status_explains_missing_dependencies(client, make_device, monkeypat
     monkeypatch.setattr(config, "STT_WHISPER_CPP_BIN", "definitely-not-installed-bin")
     s = client.get("/api/ingest/stt", headers=h).json()
     assert s["available"] is False and "not found" in s["detail"]
+
+
+def test_text_read_on_device_keeps_file_provenance(client, make_device):
+    _, h = make_device("ing5")
+    r = client.post("/api/ingest/text", headers=h, json={"text": AZ, "kind": "txt", "filename": "../../etc/plan.txt"}).json()
+    assert r["source"]["source_type"] == "txt" and r["source"]["external_ref"] == "file:plan.txt", "path components stripped"

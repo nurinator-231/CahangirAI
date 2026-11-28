@@ -12,6 +12,7 @@ import {
   Activity,
   Settings,
   CalendarCheck,
+  Lightbulb,
 } from "lucide-react";
 import { ActiveView } from "../types";
 import { translations, Language } from "../services/i18n";
@@ -36,6 +37,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navItems = [
     { id: "dashboard" as ActiveView, label: t.navDashboard, icon: LayoutDashboard },
     { id: "planner" as ActiveView, label: t.navPlanner, icon: CalendarCheck },
+    { id: "assistant" as ActiveView, label: t.navAssistant, icon: Lightbulb },
     { id: "ai" as ActiveView, label: t.navAi, icon: Sparkles },
     { id: "connect" as ActiveView, label: t.navConnect, icon: Radio },
     { id: "file-transfer" as ActiveView, label: t.navFileTransfer, icon: ArrowDownUp },

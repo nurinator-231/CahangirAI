@@ -52,4 +52,38 @@ object SyncApiClient {
 
     fun aiGet(serverUrl: String, deviceToken: String, path: String): Pair<Int, String> =
         SyncEngine.http("GET", "${serverUrl.trimEnd('/')}$path", deviceToken, null, 10000)
+
+    /** Server endpoints the WebView may call through CahangirBridge.serverApi. */
+    private val API_PREFIXES = listOf("/api/google/", "/api/proposals", "/api/ingest/")
+
+    fun allowedApiPath(path: String): Boolean =
+        !path.contains("..") && !path.contains("://") && API_PREFIXES.any { path.startsWith(it) }
+
+    fun apiCall(serverUrl: String, deviceToken: String, method: String, path: String, body: String?): Pair<Int, String> {
+        require(allowedApiPath(path)) { "path not allowed" }
+        require(method in setOf("GET", "POST", "PUT", "DELETE")) { "method" }
+        return SyncEngine.http(method, "${serverUrl.trimEnd('/')}$path", deviceToken, body, 120000)
+    }
+
+    /** Raw upload (audio) to the ingestion endpoint. */
+    fun uploadRaw(serverUrl: String, deviceToken: String, path: String, data: ByteArray): Pair<Int, String> {
+        require(allowedApiPath(path)) { "path not allowed" }
+        val conn = java.net.URL("${serverUrl.trimEnd('/')}$path").openConnection() as java.net.HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 8000
+            conn.readTimeout = 30 * 60 * 1000
+            conn.doOutput = true
+            conn.setFixedLengthStreamingMode(data.size)
+            conn.setRequestProperty("Authorization", "Bearer $deviceToken")
+            conn.setRequestProperty("Content-Type", "application/octet-stream")
+            conn.setRequestProperty("Accept", "application/json")
+            conn.outputStream.use { it.write(data) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            return code to (stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "")
+        } finally {
+            conn.disconnect()
+        }
+    }
 }

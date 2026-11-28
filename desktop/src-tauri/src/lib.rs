@@ -406,6 +406,106 @@ async fn ai_parse(text: String, now_local: String, tz_offset_minutes: i64, weekd
     Ok(json!({"status": status, "body": v}))
 }
 
+// ---------------- Intelligence server features (Google, proposals, ingestion) ----------------
+/// Server endpoints the UI may call through `server_api`. Everything else stays
+/// reachable only through dedicated commands (pairing, sync, AI).
+const SERVER_API_PREFIXES: &[&str] = &["/api/google/", "/api/proposals", "/api/ingest/"];
+
+fn allowed_api_path(path: &str) -> bool {
+    !path.contains("..") && !path.contains("://") && SERVER_API_PREFIXES.iter().any(|p| path.starts_with(p))
+}
+
+#[tauri::command]
+async fn server_api(method: String, path: String, body: Option<Value>, query: Option<Value>, state: State<'_, AppState>) -> Result<Value, String> {
+    if !allowed_api_path(&path) {
+        return Err("Bu server ünvanına icazə yoxdur.".into());
+    }
+    let cfg = state.db.get_config().map_err(e2s)?;
+    if cfg.server_url.is_empty() || cfg.device_token.is_empty() {
+        return Err("Server qoşulmayıb.".into());
+    }
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(120)).build().map_err(e2s)?;
+    let url = format!("{}{}", cfg.server_url.trim_end_matches('/'), path);
+    let m = match method.to_uppercase().as_str() {
+        "GET" => reqwest::Method::GET,
+        "POST" => reqwest::Method::POST,
+        "PUT" => reqwest::Method::PUT,
+        "DELETE" => reqwest::Method::DELETE,
+        _ => return Err("method".into()),
+    };
+    let mut req = client.request(m, url).bearer_auth(&cfg.device_token);
+    if let Some(Value::Object(q)) = query {
+        let pairs: Vec<(String, String)> = q.iter().map(|(k, v)| (k.clone(), match v { Value::String(s) => s.clone(), o => o.to_string() })).collect();
+        req = req.query(&pairs);
+    }
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    let r = req.send().await.map_err(|e| format!("Serverə qoşulmaq mümkün olmadı: {}", e))?;
+    let status = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    Ok(json!({"status": status, "body": v}))
+}
+
+/// Uploads a user-picked TXT or audio file to the server's ingestion endpoint.
+#[tauri::command]
+async fn ingest_file(path: String, kind: String, state: State<'_, AppState>) -> Result<Value, String> {
+    let (endpoint, limit) = match kind.as_str() {
+        "txt" => ("/api/ingest/txt", 512 * 1024u64),
+        "audio" => ("/api/ingest/audio", 25 * 1024 * 1024u64),
+        _ => return Err("kind".into()),
+    };
+    let meta = std::fs::metadata(&path).map_err(e2s)?;
+    if meta.len() > limit {
+        return Err(format!("Fayl çox böyükdür (maks. {} KB).", limit / 1024));
+    }
+    let data = std::fs::read(&path).map_err(e2s)?;
+    let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "upload".into());
+    let cfg = state.db.get_config().map_err(e2s)?;
+    if cfg.server_url.is_empty() || cfg.device_token.is_empty() {
+        return Err("Server qoşulmayıb.".into());
+    }
+    let r = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(1800))
+        .build()
+        .map_err(e2s)?
+        .post(format!("{}{}", cfg.server_url.trim_end_matches('/'), endpoint))
+        .query(&[("filename", name)])
+        .bearer_auth(&cfg.device_token)
+        .header("Content-Type", "application/octet-stream")
+        .body(data)
+        .send()
+        .await
+        .map_err(|e| format!("Serverə qoşulmaq mümkün olmadı: {}", e))?;
+    let status = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    Ok(json!({"status": status, "body": v}))
+}
+
+/// Opens Google's consent page in the default browser (only that host is allowed).
+#[tauri::command]
+fn open_google_consent(url: String) -> Result<(), String> {
+    if !url.starts_with("https://accounts.google.com/") {
+        return Err("url".into());
+    }
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn();
+    #[cfg(not(target_os = "windows"))]
+    let r = std::process::Command::new("xdg-open").arg(&url).spawn();
+    r.map(|_| ()).map_err(e2s)
+}
+
+#[tauri::command]
+async fn pick_ingest_file(app_handle: AppHandle, kind: String) -> Result<Option<String>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let d = app_handle.dialog().file();
+    let d = if kind == "audio" { d.add_filter("Audio", &["mp3", "wav", "ogg", "m4a"]) } else { d.add_filter("Text", &["txt", "md"]) };
+    d.pick_file(move |p| {
+        let _ = tx.send(p.map(|p| p.to_string()));
+    });
+    rx.await.map_err(e2s)
+}
+
 // ---------------- File transfer ----------------
 fn peer_auth(db: &Database) -> PeerAuth {
     let cfg = db.get_config().unwrap_or_default();
@@ -856,6 +956,10 @@ pub fn run() {
             ai_providers,
             ai_chat,
             ai_parse,
+            server_api,
+            ingest_file,
+            open_google_consent,
+            pick_ingest_file,
             ping_peer,
             start_file_send,
             cancel_file_transfer,
@@ -877,4 +981,18 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running cahangir desktop application");
+}
+
+#[cfg(test)]
+mod api_path_tests {
+    #[test]
+    fn server_api_allowlist() {
+        assert!(super::allowed_api_path("/api/google/status"));
+        assert!(super::allowed_api_path("/api/proposals/prp_1/accept"));
+        assert!(super::allowed_api_path("/api/ingest/stt"));
+        assert!(!super::allowed_api_path("/api/auth/register-device"));
+        assert!(!super::allowed_api_path("/api/sync"));
+        assert!(!super::allowed_api_path("/api/google/../devices"));
+        assert!(!super::allowed_api_path("http://evil/api/google/"));
+    }
 }

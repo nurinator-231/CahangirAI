@@ -72,6 +72,7 @@
     <button class="nav" data-v="dash" type="button"><i aria-hidden="true">📊</i><span>İcmal</span></button>
     <button class="nav on" data-v="chat" type="button"><i aria-hidden="true">💬</i><span>Söhbət</span></button>
     <button class="nav" data-v="plan" type="button"><i aria-hidden="true">🗓</i><span>Planlayıcı</span></button>
+    <button class="nav" data-v="asst" type="button"><i aria-hidden="true">💡</i><span>Köməkçi</span><em id="asstCount" class="hide">0</em></button>
     <button class="nav" data-v="ftr" type="button"><i aria-hidden="true">🔄</i><span>Fayllar</span></button>
     <button class="nav" data-v="clip" type="button"><i aria-hidden="true">📋</i><span>Pano</span></button>
     <button class="nav" data-v="conn" type="button"><i aria-hidden="true">📱</i><span>Cihazlar</span></button>
@@ -180,6 +181,21 @@
           <button class="btn small" data-tab="events" type="button">Öhdəliklər</button>
         </div>
         <div id="plBody" class="sublist"></div>
+      </section>
+
+      <!-- KÖMƏKÇİ: suallar, təsdiq gözləyənlər, təhlil, idxal, Google, tarixçə -->
+      <section id="v-asst" class="view listview hide">
+        <h2>💡 Köməkçi</h2>
+        <div class="two" id="asTabs" style="flex-wrap:wrap;">
+          <button class="btn small primary" data-as="ask" type="button">Soruş</button>
+          <button class="btn small" data-as="inbox" type="button">Gələnlər</button>
+          <button class="btn small" data-as="insights" type="button">Təhlil</button>
+          <button class="btn small" data-as="import" type="button">İdxal</button>
+          <button class="btn small" data-as="google" type="button">Google</button>
+          <button class="btn small" data-as="history" type="button">Tarixçə</button>
+        </div>
+        <div class="card sec hide" id="asPreview"></div>
+        <div id="asBody" class="sublist"></div>
       </section>
 
       <section id="v-rem" class="view listview hide">
@@ -466,11 +482,13 @@
 
 <script src="js/nlp.js"></script>
 <script src="js/planner.js"></script>
+<script src="js/intelligence.js"></script>
 <script src="js/store.js"></script>
 <script src="js/brain.js"></script>
 <script src="js/llm.js"></script>
 <script src="js/native_bridge.js"></script>
 <script src="js/app.js"></script>
 <script src="js/planner_ui.js"></script>
+<script src="js/assistant_ui.js"></script>
 </body>
 </html>
