@@ -1,21 +1,32 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request
 
+from app import idempotency
 from app.auth import verify_device_token
 from app.database import get_db, now_ms
 from app.entities import ENTITIES, ValidationError
 from app.sync_engine import get_row, server_write
 
 
-def _write(entity, payload, device_id, partial=False):
-    try:
-        with get_db() as conn:
-            return server_write(conn, entity, payload, device_id, partial=partial)
-    except ValidationError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"{entity} item not found")
+def _guard(entity: str, fn: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    def run(conn):
+        try:
+            return fn(conn)
+        except ValidationError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"{entity} item not found")
+    return run
+
+
+def _mutate(request: Request, device_id: str, key: Optional[str], entity: str, body: Any, fn: Callable[[Any], Any]):
+    """Executes a REST mutation, at most once per Idempotency-Key."""
+    fp = idempotency.fingerprint(request.method, request.url.path + "?" + str(request.url.query), body)
+    return idempotency.run(device_id, key, fp, _guard(entity, fn))
+
+
+IDEM = Header(None, alias="Idempotency-Key", description="Optional unique operation id; a retry with the same key is not executed twice.")
 
 
 SEARCH_COLUMNS = {
@@ -38,6 +49,7 @@ def build_router(entity: str, prefix: str, tag: str, order_by: str = "updated_at
         include_deleted: bool = False,
         updated_since: Optional[int] = None,
         limit: int = Query(1000, ge=1, le=5000),
+        offset: int = Query(0, ge=0, le=1_000_000, description="Rows to skip (page with offset += limit until fewer than limit rows return)"),
         q: Optional[str] = Query(None, max_length=200, description="Text search"),
         category: Optional[str] = None,
         status: Optional[str] = Query(default_status, description="Status filter (reminders: active, done, all)"),
@@ -66,8 +78,8 @@ def build_router(entity: str, prefix: str, tag: str, order_by: str = "updated_at
         if updated_since is not None:
             q += " AND updated_at > ?"
             params.append(updated_since)
-        q += f" ORDER BY {order_by} LIMIT ?;"
-        params.append(limit)
+        q += f" ORDER BY {order_by}, id LIMIT ? OFFSET ?;"
+        params.extend([limit, offset])
         with get_db() as conn:
             return [dict(r) for r in conn.execute(q, params)]
 
@@ -80,36 +92,42 @@ def build_router(entity: str, prefix: str, tag: str, order_by: str = "updated_at
         return row
 
     @router.post("")
-    def create_item(payload: Dict[str, Any] = Body(...), device_id: str = Depends(verify_device_token)):
+    def create_item(request: Request, payload: Dict[str, Any] = Body(...), device_id: str = Depends(verify_device_token), idempotency_key: Optional[str] = IDEM):
         """Create (or replace by id). Unknown fields are ignored."""
         payload = dict(payload)
         payload["deleted"] = 0
-        return _write(entity, payload, device_id)
+        return _mutate(request, device_id, idempotency_key, entity, payload, lambda c: server_write(c, entity, payload, device_id))
 
     @router.put("/{item_id}")
-    def update_item(item_id: str, payload: Dict[str, Any] = Body(...), device_id: str = Depends(verify_device_token)):
+    def update_item(item_id: str, request: Request, payload: Dict[str, Any] = Body(...), device_id: str = Depends(verify_device_token), idempotency_key: Optional[str] = IDEM):
         """Partial update: only the provided fields change."""
         payload = {k: v for k, v in payload.items() if k in fields or k == "deleted"}
         payload["id"] = item_id
-        return _write(entity, payload, device_id, partial=True)
+        return _mutate(request, device_id, idempotency_key, entity, payload, lambda c: server_write(c, entity, payload, device_id, partial=True))
 
     @router.delete("/{item_id}")
-    def delete_item(item_id: str, device_id: str = Depends(verify_device_token)):
+    def delete_item(item_id: str, request: Request, device_id: str = Depends(verify_device_token), idempotency_key: Optional[str] = IDEM):
         """Soft delete (tombstone) so the deletion propagates to every device."""
-        _write(entity, {"id": item_id, "deleted": 1}, device_id, partial=True)
-        return {"success": True, "id": item_id, "deleted": True}
+        def act(c):
+            server_write(c, entity, {"id": item_id, "deleted": 1}, device_id, partial=True)
+            return {"success": True, "id": item_id, "deleted": True}
+        return _mutate(request, device_id, idempotency_key, entity, None, act)
 
     return router
 
 
 def reminders_extras(router: APIRouter):
     @router.put("/{reminder_id}/complete")
-    def complete_reminder(reminder_id: str, device_id: str = Depends(verify_device_token)):
-        _write("reminders", {"id": reminder_id, "done": 1, "snooze": None}, device_id, partial=True)
-        return {"success": True, "id": reminder_id, "done": True}
+    def complete_reminder(reminder_id: str, request: Request, device_id: str = Depends(verify_device_token), idempotency_key: Optional[str] = IDEM):
+        def act(c):
+            server_write(c, "reminders", {"id": reminder_id, "done": 1, "snooze": None}, device_id, partial=True)
+            return {"success": True, "id": reminder_id, "done": True}
+        return _mutate(request, device_id, idempotency_key, "reminders", None, act)
 
     @router.put("/{reminder_id}/snooze")
-    def snooze_reminder(reminder_id: str, minutes: int = Query(10, ge=1, le=1440), device_id: str = Depends(verify_device_token)):
-        until = now_ms() + minutes * 60_000
-        _write("reminders", {"id": reminder_id, "snooze": until}, device_id, partial=True)
-        return {"success": True, "id": reminder_id, "snooze": until}
+    def snooze_reminder(reminder_id: str, request: Request, minutes: int = Query(10, ge=1, le=1440), device_id: str = Depends(verify_device_token), idempotency_key: Optional[str] = IDEM):
+        def act(c):
+            until = now_ms() + minutes * 60_000
+            server_write(c, "reminders", {"id": reminder_id, "snooze": until}, device_id, partial=True)
+            return {"success": True, "id": reminder_id, "snooze": until}
+        return _mutate(request, device_id, idempotency_key, "reminders", None, act)

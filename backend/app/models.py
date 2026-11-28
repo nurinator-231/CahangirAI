@@ -28,6 +28,8 @@ class SyncPushRequest(BaseModel):
 # ---------------- Auth / Device ----------------
 class DeviceRegisterRequest(BaseModel):
     admin_token: Optional[str] = None
+    # Alternative to the admin token: a single-use code from POST /api/auth/pairing-codes.
+    pairing_code: Optional[str] = Field(None, max_length=20)
     device_id: str = Field(min_length=1, max_length=100)
     device_name: str = Field(min_length=1, max_length=200)
     platform: str = Field("", max_length=40)
@@ -53,6 +55,32 @@ class DeviceItem(BaseModel):
     last_sync_at: int = 0
 
 
+class PairingCodeResponse(BaseModel):
+    code: str
+    expires_at: int
+
+
+class TokenRotateResponse(BaseModel):
+    device_id: str
+    api_token: str
+    previous_valid_until: int
+
+
+class WhoAmIResponse(BaseModel):
+    device_id: str
+    device_name: str = ""
+    platform: str = ""
+
+
+class CapabilitiesResponse(BaseModel):
+    """What this server can actually do, so clients never show features that do not exist."""
+    api_contract: int
+    sync_protocol: int
+    schema_version: int
+    server_version: str
+    features: Dict[str, bool]
+
+
 class DeviceRevokeRequest(BaseModel):
     admin_token: Optional[str] = None
     device_id: str
@@ -60,17 +88,20 @@ class DeviceRevokeRequest(BaseModel):
 
 # ---------------- Health ----------------
 class HealthResponse(BaseModel):
+    """Public callers get status/version only. Resource and data statistics are returned
+    only with a valid device token (Authorization) or the admin token (X-Admin-Token)."""
     status: str
     version: str
     schema_version: int
-    uptime_seconds: float
-    cpu_percent: float
-    ram_used_mb: float
-    ram_total_mb: float
-    db_size_bytes: int
-    registered_devices: int
-    total_memories: int
-    active_reminders: int
-    open_tasks: int = 0
-    server_rev: int = 0
+    detail: bool = False
+    uptime_seconds: Optional[float] = None
+    cpu_percent: Optional[float] = None
+    ram_used_mb: Optional[float] = None
+    ram_total_mb: Optional[float] = None
+    db_size_bytes: Optional[int] = None
+    registered_devices: Optional[int] = None
+    total_memories: Optional[int] = None
+    active_reminders: Optional[int] = None
+    open_tasks: Optional[int] = None
+    server_rev: Optional[int] = None
     last_backup_at: Optional[int] = None

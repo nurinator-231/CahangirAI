@@ -49,7 +49,13 @@
   function hm(str) { var p = String(str).split(':'); return [parseInt(p[0], 10) || 0, parseInt(p[1], 10) || 0]; }
   function ceilTo(ms, minutes) { var g = minutes * MIN; return Math.ceil(ms / g) * g; }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
-  function cap(s, lang) { s = String(s || '').trim(); return s ? (lang === 'az' ? s.charAt(0).toLocaleUpperCase('az') : s.charAt(0).toUpperCase()) + s.slice(1) : s; }
+  // Azerbaijani casing is spelled out instead of using toLocaleUpperCase('az'): engines without
+  // full locale data (Rhino on Android) would turn 'i' into 'I' instead of 'İ'.
+  function upperFirst(ch, lang) {
+    if (lang === 'az') { if (ch === 'i') return 'İ'; if (ch === 'ı') return 'I'; }
+    return ch.toUpperCase();
+  }
+  function cap(s, lang) { s = String(s || '').trim(); return s ? upperFirst(s.charAt(0), lang) + s.slice(1) : s; }
   function uniq(arr) { var seen = {}; return arr.filter(function (x) { if (seen[x]) return false; seen[x] = 1; return true; }); }
   function fmtClock(ms) { var d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
   var WD_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

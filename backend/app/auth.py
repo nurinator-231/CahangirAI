@@ -48,13 +48,19 @@ def _record_failure(key: str):
 def reset_throttle():
     with _fail_lock:
         _failures.clear()
+    for limiter in _LIMITERS:
+        limiter.reset()
 
 
-def verify_device_token(request: Request, authorization: Optional[str] = Header(None)) -> str:
-    """Validates `Authorization: Bearer <device_token>` against non-revoked devices.
-    Returns the authenticated device_id ("admin" when the admin token is used)."""
-    key = _client_key(request)
-    _check_throttle(key)
+_LIMITERS = []
+
+
+# After a token rotation the previous token keeps working for this long, until the new
+# token is used for the first time. A client that lost the rotation response can retry.
+ROTATION_GRACE_MS = 10 * 60 * 1000
+
+
+def _parse_bearer(authorization: Optional[str]) -> str:
     if not authorization:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -66,22 +72,98 @@ def verify_device_token(request: Request, authorization: Optional[str] = Header(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authorization format. Expected: Bearer <device_token>",
         )
-    token = parts[1]
+    return parts[1]
+
+
+def _lookup_device(conn, token: str) -> Optional[dict]:
+    """Returns the device row for a current token, or for a previous token that is still
+    inside its rotation grace period. Admin credentials are never device credentials."""
     thash = hash_token(token)
+    now = int(time.time() * 1000)
+    row = conn.execute("SELECT device_id, is_revoked, prev_token_hash FROM devices WHERE token_hash = ?;", (thash,)).fetchone()
+    if row:
+        if row["prev_token_hash"]:
+            # First use of the new token ends the grace period of the old one.
+            conn.execute("UPDATE devices SET prev_token_hash = NULL, prev_valid_until = 0 WHERE device_id = ?;", (row["device_id"],))
+        return {"device_id": row["device_id"], "is_revoked": row["is_revoked"], "via_previous": False}
+    row = conn.execute(
+        "SELECT device_id, is_revoked FROM devices WHERE prev_token_hash = ? AND prev_valid_until > ?;", (thash, now)
+    ).fetchone()
+    if row:
+        return {"device_id": row["device_id"], "is_revoked": row["is_revoked"], "via_previous": True}
+    return None
+
+
+def verify_device_token(request: Request, authorization: Optional[str] = Header(None)) -> str:
+    """Validates `Authorization: Bearer <device_token>` against non-revoked devices and
+    returns the device_id. The admin token is NOT accepted here (it only pairs and
+    manages devices, through X-Admin-Token)."""
+    key = _client_key(request)
+    _check_throttle(key)
+    token = _parse_bearer(authorization)
     with get_db() as conn:
-        row = conn.execute("SELECT device_id, is_revoked FROM devices WHERE token_hash = ?;", (thash,)).fetchone()
-        if not row:
-            if hmac.compare_digest(token.encode(), ADMIN_TOKEN.encode()):
-                return "admin"
+        dev = _lookup_device(conn, token)
+        if dev is None:
             _record_failure(key)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or unknown device token.")
-        if row["is_revoked"]:
+        if dev["is_revoked"]:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Device access has been revoked.")
         conn.execute(
             "UPDATE devices SET last_seen_at = ? WHERE device_id = ?;",
-            (int(time.time() * 1000), row["device_id"]),
+            (int(time.time() * 1000), dev["device_id"]),
         )
-        return row["device_id"]
+        return dev["device_id"]
+
+
+def optional_device(request: Request, authorization: Optional[str] = Header(None)) -> Optional[str]:
+    """Device id when a valid device token is presented, otherwise None (never raises for a
+    missing or bad token; bad tokens still count towards the brute-force throttle)."""
+    if not authorization:
+        return None
+    key = _client_key(request)
+    try:
+        _check_throttle(key)
+        token = _parse_bearer(authorization)
+    except HTTPException:
+        return None
+    with get_db() as conn:
+        dev = _lookup_device(conn, token)
+    if dev is None:
+        _record_failure(key)
+        return None
+    return None if dev["is_revoked"] else dev["device_id"]
+
+
+class DeviceRateLimiter:  # noqa: E302
+    """Sliding one-minute window per device, for expensive endpoints (AI)."""
+
+    def __init__(self, per_minute: int):
+        self.per_minute = per_minute
+        self._hits = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, device_id: str):
+        now = time.time()
+        with self._lock:
+            q = self._hits[device_id]
+            while q and q[0] < now - 60:
+                q.popleft()
+            if len(q) >= self.per_minute:
+                retry = max(1, int(60 - (now - q[0])) + 1)
+                raise HTTPException(
+                    status_code=429,
+                    detail={"error": "rate_limited", "message": "Too many requests from this device.", "retry_after_s": retry},
+                    headers={"Retry-After": str(retry)},
+                )
+            q.append(now)
+
+    def register(self):
+        _LIMITERS.append(self)
+        return self
+
+    def reset(self):
+        with self._lock:
+            self._hits.clear()
 
 
 def verify_admin_token(admin_token: Optional[str], request: Optional[Request] = None):

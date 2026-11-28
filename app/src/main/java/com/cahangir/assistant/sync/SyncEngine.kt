@@ -57,6 +57,8 @@ class SyncEngine(private val store: SyncStore, private val entities: List<String
                         val r = JSONObject(row.toString())
                         val rev = r.optLong("server_rev", 0)
                         r.remove("sync_status"); r.remove("fired_at"); r.remove("server_rev")
+                        // Never clear ownership assigned elsewhere: the server keeps fields that are not sent.
+                        if (r.has("notify_devices") && r.isNull("notify_devices")) r.remove("notify_devices")
                         r.put("base_rev", if (rev > 0) rev else JSONObject.NULL)
                         pushed.add(Triple(e, r.getString("id"), r.optLong("updated_at")))
                         arr.put(r)

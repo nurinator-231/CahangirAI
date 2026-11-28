@@ -13,7 +13,7 @@ DB_PATH = os.environ.get("CAHANGIR_DB_PATH", str(DATA_DIR / "cahangir.db"))
 HOST = os.environ.get("CAHANGIR_HOST", "0.0.0.0")
 PORT = int(os.environ.get("CAHANGIR_PORT", "8000"))
 LOG_LEVEL = os.environ.get("CAHANGIR_LOG_LEVEL", "INFO")
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.1.0"
 
 # CORS: native clients (Android/Kotlin, Windows/Rust) do not need CORS at all.
 # Only enable explicit origins if a browser-based client is ever used.

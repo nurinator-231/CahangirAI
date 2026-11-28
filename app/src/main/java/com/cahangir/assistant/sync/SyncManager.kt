@@ -30,11 +30,13 @@ class SyncManager(private val context: Context) {
             .put("port", P2pServer.DEFAULT_PORT)
             .put("platform", "android")
             .put("app_version", BuildConfig.VERSION_NAME)
+        val resyncPrefs = context.getSharedPreferences(com.cahangir.assistant.data.local.CahangirDbHelper.PREF_FULL_RESYNC, Context.MODE_PRIVATE)
+        val fullResync = resyncPrefs.getBoolean("pending", false)
         val cfg = SyncEngine.Config(
             serverUrl = security.serverUrl,
             deviceToken = security.deviceToken,
             deviceId = security.deviceId,
-            sinceRev = security.lastServerRev,
+            sinceRev = if (fullResync) 0L else security.lastServerRev,
             clientTimestamp = security.lastSyncTimestamp,
             p2p = p2p,
         )
@@ -43,6 +45,7 @@ class SyncManager(private val context: Context) {
                 security.lastServerRev = rev
                 security.lastSyncTimestamp = ts
             }
+            if (fullResync) resyncPrefs.edit().remove("pending").apply()
             report.meshKey?.let { if (it != security.meshKey) { security.meshKey = it; security.meshKeyId = report.meshKeyId } }
             security.lastSyncStatus = "ok"
             security.lastSyncError = ""

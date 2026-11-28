@@ -55,4 +55,15 @@ class ReminderLogicTest {
         val rec = ReminderLogic.decide(rem("d", at(baku, 2026, 11, 14, 8), repeat = "{\"type\":\"daily\"}"), now, baku)
         assertEquals(at(baku, 2026, 11, 15, 8), rec.nextDue); assertFalse(rec.markFired)
     }
+
+    @Test fun ownershipDecidesWhichDeviceNotifies() {
+        val r = JSONObject().put("id", "x")
+        assertTrue("unassigned (missing) notifies, as before", ReminderLogic.notifiesHere(r, "phone_old"))
+        assertTrue(ReminderLogic.notifiesHere(JSONObject().put("notify_devices", JSONObject.NULL), "phone_old"))
+        assertTrue(ReminderLogic.notifiesHere(JSONObject().put("notify_devices", "[]"), "phone_old"))
+        assertTrue(ReminderLogic.notifiesHere(JSONObject().put("notify_devices", "not json"), "phone_old"))
+        assertFalse("owned by the launcher only", ReminderLogic.notifiesHere(JSONObject().put("notify_devices", "[\"launcher_s25\"]"), "phone_old"))
+        assertTrue(ReminderLogic.notifiesHere(JSONObject().put("notify_devices", "[\"launcher_s25\",\"phone_old\"]"), "phone_old"))
+        assertTrue(ReminderLogic.notifiesHere(JSONObject().put("notify_devices", org.json.JSONArray().put("phone_old")), "phone_old"))
+    }
 }

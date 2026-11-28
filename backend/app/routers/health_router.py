@@ -2,9 +2,13 @@ import time
 from pathlib import Path
 
 import psutil
-from fastapi import APIRouter, Depends
+import hmac
+from typing import Optional
 
-from app.auth import admin_dependency
+from fastapi import APIRouter, Depends, Header
+
+from app.auth import admin_dependency, optional_device
+from app.config import ADMIN_TOKEN
 from app.backup import create_backup, latest_backup_time, list_backups
 from app.config import APP_VERSION, DB_PATH
 from app.database import current_rev, get_db, schema_version
@@ -14,9 +18,15 @@ START_TIME = time.time()
 router = APIRouter(prefix="/api", tags=["Monitoring & Operations"])
 
 
-@router.get("/health", response_model=HealthResponse)
-def health_check():
-    """Public liveness/health endpoint (no personal data)."""
+@router.get("/health", response_model=HealthResponse, response_model_exclude_none=True)
+def health_check(device_id: Optional[str] = Depends(optional_device), x_admin_token: Optional[str] = Header(None)):
+    """Liveness for everyone (status, version, schema). Resource usage and data counts are
+    private: they are only returned to a paired device or with the admin token."""
+    admin = bool(x_admin_token) and hmac.compare_digest(x_admin_token.encode(), ADMIN_TOKEN.encode())
+    if not device_id and not admin:
+        with get_db() as conn:
+            ver = schema_version(conn)
+        return HealthResponse(status="healthy", version=APP_VERSION, schema_version=ver)
     try:
         cpu_percent = psutil.cpu_percent(interval=None)
         mem = psutil.virtual_memory()
@@ -37,6 +47,7 @@ def health_check():
         status="healthy",
         version=APP_VERSION,
         schema_version=ver,
+        detail=True,
         uptime_seconds=round(time.time() - START_TIME, 1),
         cpu_percent=cpu_percent,
         ram_used_mb=ram_used_mb,

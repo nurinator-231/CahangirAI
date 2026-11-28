@@ -37,6 +37,25 @@ object ReminderLogic {
         }
     }
 
+    /**
+     * Notification ownership (backend schema v3): a reminder whose notify_devices lists device ids
+     * notifies only on those devices (for example only on the phone running Cahangir Launcher).
+     * Unassigned reminders (null / missing / unreadable) keep the previous behaviour and notify here.
+     */
+    fun notifiesHere(r: JSONObject, deviceId: String): Boolean {
+        if (!r.has("notify_devices") || r.isNull("notify_devices")) return true
+        val list = try {
+            when (val v = r.get("notify_devices")) {
+                is org.json.JSONArray -> v
+                is String -> if (v.isBlank()) return true else org.json.JSONArray(v)
+                else -> return true
+            }
+        } catch (_: Exception) { return true }
+        if (list.length() == 0) return true
+        for (i in 0 until list.length()) if (list.optString(i) == deviceId) return true
+        return false
+    }
+
     fun effectiveTime(r: JSONObject): Long? {
         val s = if (r.isNull("snooze")) 0L else r.optLong("snooze", 0L)
         if (s > 0) return s
