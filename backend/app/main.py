@@ -8,7 +8,7 @@ from app.backup import AutoBackup
 from app.config import APP_VERSION, CORS_ORIGINS, HOST, LOG_LEVEL, PORT
 from app.database import init_db
 from app.google.worker import worker as google_worker
-from app.routers import ai_router, auth_router, google_router, health_router, sync_router
+from app.routers import ai_router, auth_router, google_router, health_router, ingest_router, sync_router
 from app.routers.entity_router import build_router, reminders_extras
 
 logging.basicConfig(
@@ -55,6 +55,7 @@ app.include_router(health_router.router)
 app.include_router(ai_router.router)
 app.include_router(google_router.router)
 app.include_router(google_router.proposals_router)
+app.include_router(ingest_router.router)
 
 _reminders = build_router("reminders", "/api/reminders", "Reminders", order_by="COALESCE(snooze, due) ASC", default_status="active")
 reminders_extras(_reminders)
