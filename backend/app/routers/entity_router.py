@@ -26,6 +26,8 @@ SEARCH_COLUMNS = {
     "events": ["title", "notes", "location"],
     "plan_blocks": ["reason"],
     "clipboard_items": ["text"],
+    "sources": ["title", "content"],
+    "proposals": ["excerpt"],
 }
 
 
