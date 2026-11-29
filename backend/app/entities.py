@@ -33,6 +33,7 @@ PRIORITIES = ("low", "medium", "high", "urgent")
 TASK_STATUS = ("todo", "in_progress", "done", "cancelled")
 BLOCK_STATUS = ("proposed", "confirmed", "done", "skipped")
 REMINDER_KINDS = ("custom", "deadline", "task", "event", "timer")
+ENERGY = ("low", "medium", "high")
 
 ENTITIES: Dict[str, EntitySpec] = {
     "reminders": EntitySpec(
@@ -90,6 +91,16 @@ ENTITIES: Dict[str, EntitySpec] = {
             "project_id": F("text", None, nullable=True, max_len=100),
             "completed_at": F("int", None, nullable=True),
             "source": F("text", "user", max_len=50),
+            # Task intelligence (schema v4). Only values the USER set are stored; planner estimates
+            # are computed on each device (planner.js analyzeTask) and never saved as user data.
+            "difficulty": F("int", None, nullable=True),  # 1 (very easy) .. 5 (very difficult)
+            "energy": F("text", None, nullable=True, choices=ENERGY),
+            "parent_id": F("text", None, nullable=True, max_len=100),  # subtask of this task
+            "depends_on": F("json", None, nullable=True, max_len=4000),  # JSON array of task ids
+            "sort_order": F("int", None, nullable=True),  # order among sibling subtasks
+            "actual_minutes": F("int", None, nullable=True),  # time really spent (learning)
+            "estimate_source": F("text", None, nullable=True, max_len=20),  # explicit | estimated | learned
+            "parse_confidence": F("real", None, nullable=True),  # 0..1 when created from text, voice or an image
         },
     ),
     "events": EntitySpec(
@@ -119,6 +130,9 @@ ENTITIES: Dict[str, EntitySpec] = {
             "status": F("text", "proposed", choices=BLOCK_STATUS),
             "locked": F("flag", 0),
             "reason": F("text", "", max_len=2000),
+            # When the session really ran (schema v4): the planner learns real durations from these.
+            "actual_start": F("int", None, nullable=True),
+            "actual_end": F("int", None, nullable=True),
         },
     ),
     "clipboard_items": EntitySpec(

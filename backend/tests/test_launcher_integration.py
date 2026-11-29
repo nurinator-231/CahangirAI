@@ -6,7 +6,7 @@ import time
 from conftest import ADMIN
 
 import app.routers.auth_router as auth_router
-from app.database import get_db
+from app.database import CURRENT_SCHEMA_VERSION, get_db
 from test_sync import sync
 
 
@@ -160,7 +160,7 @@ def test_ai_per_device_rate_limit(client, make_device):
 def test_capabilities_are_honest(client, make_device):
     _, h = make_device("caps")
     c = client.get("/api/capabilities", headers=h).json()
-    assert c["api_contract"] == auth_router.API_CONTRACT_VERSION and c["sync_protocol"] == 2 and c["schema_version"] == 3
+    assert c["api_contract"] == auth_router.API_CONTRACT_VERSION and c["sync_protocol"] == 2 and c["schema_version"] == CURRENT_SCHEMA_VERSION
     f = c["features"]
     assert f["sync"] and f["reminder_ownership"] and f["token_rotation"]
     assert not any(f[k] for k in ("google_oauth", "gmail", "google_calendar", "audio_upload", "speech_to_text", "ai_chat"))

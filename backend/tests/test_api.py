@@ -7,7 +7,8 @@ def test_health_public_is_minimal(client):
     assert r.status_code == 200
     d = r.json()
     assert d["status"] == "healthy"
-    assert d["schema_version"] == 3
+    from app.database import CURRENT_SCHEMA_VERSION
+    assert d["schema_version"] == CURRENT_SCHEMA_VERSION
     # Resource usage and data counts are private.
     for k in ("server_rev", "cpu_percent", "ram_used_mb", "registered_devices", "total_memories", "active_reminders", "db_size_bytes"):
         assert k not in d

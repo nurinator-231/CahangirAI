@@ -10,7 +10,7 @@ from app.config import BACKUP_DIR, DB_PATH
 
 logger = logging.getLogger("cahangir.db")
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 
 
 def now_ms() -> int:
@@ -112,6 +112,9 @@ def init_db():
         if version < 3:
             _apply_migration_v3(conn)
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (3, ?);", (now_ms(),))
+        if version < 4:
+            _apply_migration_v4(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (4, ?);", (now_ms(),))
 
 
 def _columns(conn, table):
@@ -324,3 +327,19 @@ def _apply_migration_v3(conn: sqlite3.Connection):
         """
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_idem_created ON idempotency_keys(created_at);")
+
+
+def _apply_migration_v4(conn: sqlite3.Connection):
+    """v4 (task intelligence and the schedule engine): user-set difficulty and energy, subtasks
+    (parent_id, sort_order), dependencies (depends_on), time really spent (tasks.actual_minutes,
+    plan_blocks.actual_start/actual_end) and where a task came from. Purely additive: new nullable
+    columns only, existing rows unchanged. Older clients never send these fields, and fields a
+    client does not send keep the server value (sync_engine.apply_push_item), so nothing is reset."""
+    for coldef in (
+        "difficulty INTEGER", "energy TEXT", "parent_id TEXT", "depends_on TEXT", "sort_order INTEGER",
+        "actual_minutes INTEGER", "estimate_source TEXT", "parse_confidence REAL",
+    ):
+        _add_column(conn, "tasks", coldef)
+    _add_column(conn, "plan_blocks", "actual_start INTEGER")
+    _add_column(conn, "plan_blocks", "actual_end INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);")

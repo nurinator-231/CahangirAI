@@ -16,7 +16,7 @@ class CahangirDbHelper private constructor(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DATABASE_NAME = "cahangir_local.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
         /** Set when the schema gained a synced column: the next sync re-pulls everything once. */
         const val PREF_FULL_RESYNC = "cahangir_db_full_resync"
 
@@ -68,6 +68,11 @@ class CahangirDbHelper private constructor(context: Context) : SQLiteOpenHelper(
             upgradeToV2(db) // idempotent: adds reminders.notify_devices
             // Local rows predate notify_devices; re-pull once so ownership set on other devices is known
             // before this app decides which reminders it notifies for.
+            appContext.getSharedPreferences(PREF_FULL_RESYNC, Context.MODE_PRIVATE).edit().putBoolean("pending", true).apply()
+        }
+        if (oldVersion < 4) {
+            upgradeToV2(db) // idempotent: adds the task-intelligence columns (backend schema v4)
+            // Re-pull once so local rows hold the server's values for the new columns before this app pushes them back.
             appContext.getSharedPreferences(PREF_FULL_RESYNC, Context.MODE_PRIVATE).edit().putBoolean("pending", true).apply()
         }
     }

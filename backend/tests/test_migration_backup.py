@@ -110,11 +110,11 @@ def test_v2_to_v3_migration_is_additive(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DB_PATH", db)
     monkeypatch.setattr(database, "BACKUP_DIR", bk)
     database.init_db()
-    assert len(list(bk.glob("pre_migration_v2_to_v3_*.db"))) == 1
+    assert len(list(bk.glob(f"pre_migration_v2_to_v{database.CURRENT_SCHEMA_VERSION}_*.db"))) == 1
 
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 3
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == database.CURRENT_SCHEMA_VERSION
     after = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM reminders")}
     for rid, old in before.items():
         assert {k: after[rid][k] for k in old} == old
@@ -124,3 +124,40 @@ def test_v2_to_v3_migration_is_additive(tmp_path, monkeypatch):
     for t in ("pairing_codes", "idempotency_keys"):
         assert conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0
     conn.close()
+
+
+def test_v3_to_v4_migration_adds_task_intelligence_columns(tmp_path, monkeypatch):
+    """A v3 database gains the nullable task-intelligence columns; existing tasks, blocks and
+    revisions are unchanged and every new column starts empty (nothing is invented)."""
+    db = str(tmp_path / "v3.db")
+    bk = tmp_path / "bk"
+    bk.mkdir()
+    _make_v1_db(db)
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    database._apply_migration_v2(conn)
+    database._apply_migration_v3(conn)
+    conn.execute("INSERT INTO schema_version VALUES (2, 2);")
+    conn.execute("INSERT INTO schema_version VALUES (3, 3);")
+    conn.execute("INSERT INTO tasks (id, title, estimated_minutes, created_at, updated_at, server_rev) VALUES ('t1', 'Essay', 120, 1, 2, 7);")
+    conn.execute("INSERT INTO plan_blocks (id, task_id, start_at, end_at, created_at, updated_at, server_rev) VALUES ('b1', 't1', 10, 20, 1, 2, 8);")
+    conn.commit()
+    before_t = dict(conn.execute("SELECT * FROM tasks WHERE id='t1'").fetchone())
+    before_b = dict(conn.execute("SELECT * FROM plan_blocks WHERE id='b1'").fetchone())
+    conn.close()
+
+    monkeypatch.setattr(database, "DB_PATH", db)
+    monkeypatch.setattr(database, "BACKUP_DIR", bk)
+    database.init_db()
+    assert len(list(bk.glob("pre_migration_v3_to_v4_*.db"))) == 1
+
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+    t = dict(conn.execute("SELECT * FROM tasks WHERE id='t1'").fetchone())
+    b = dict(conn.execute("SELECT * FROM plan_blocks WHERE id='b1'").fetchone())
+    assert {k: t[k] for k in before_t} == before_t and {k: b[k] for k in before_b} == before_b
+    for col in ("difficulty", "energy", "parent_id", "depends_on", "sort_order", "actual_minutes", "estimate_source", "parse_confidence"):
+        assert t[col] is None
+    assert b["actual_start"] is None and b["actual_end"] is None
+
