@@ -38,7 +38,12 @@
     expandEvents: function (a) { return P.expandEvents(a[0], a[1], a[2], a[3]); },
     deadlineReminders: function (a) { return P.deadlineReminders(a[0], a[1], a[2], a[3]); },
     eventReminder: function (a) { return P.eventReminder(a[0], a[1], a[2]); },
-    dayAgenda: function (a) { return P.dayAgenda(a[0], a[1], a[2]); }
+    dayAgenda: function (a) { return P.dayAgenda(a[0], a[1], a[2]); },
+    plan: function (a) { return P.plan(a[0]); },
+    replan: function (a) { return P.replan(a[0], a[1]); },
+    analyzeTask: function (a) { return P.analyzeTask(a[0], a[1]); },
+    decompose: function (a) { return P.decompose(a[0], a[1]); },
+    capacityReport: function (a) { return P.capacityReport(a[0], a[1], a[2], a[3]); }
   };
 
   /** Runs one case (a JSON string) and returns the canonical JSON of its result. */
