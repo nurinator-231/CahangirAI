@@ -173,5 +173,8 @@ test('birthdays and anniversaries become yearly 00:00 reminders, not tasks (az +
   // every later year at 00:00, once a year
   const next = P.nextDue(r.reminders[0].due, { type: 'yearly' }, r.reminders[0].due);
   assert.strictEqual(new Date(next).getFullYear(), new Date(r.reminders[0].due).getFullYear() + 1);
+  // typed without Azerbaijani letters (common on phones)
+  const plain = P.parse('Vaqifin ad gunu 3 mart. Toyumuzun ildonumu 20 avqust', now, {});
+  assert.deepStrictEqual(plain.reminders.map((x) => [x.text, x.kind]), [['Vaqifin ad gunu', 'birthday'], ['Toyumuzun ildonumu', 'anniversary']]);
   assert.strictEqual(P.parse('Clean the garage', now, {}).reminders, undefined);
 });

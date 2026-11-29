@@ -376,7 +376,7 @@
    * either asked about (questions) or reported (notes).
    */
   // Birthdays and anniversaries: a yearly reminder at 00:00 local time on the day (not a task with a deadline).
-  var SPECIAL_DATE_RE = /\bbirthday\b|\bb-?day\b|\banniversary\b|ad gün|ildönüm/;
+  var SPECIAL_DATE_RE = /\bbirthday\b|\bb-?day\b|\banniversary\b|\bad g[uü]n|\bild[oö]n[uü]m/; // also typed without Azerbaijani letters
   var SPECIAL_JUNK_RE = /(?:,?\s*(?:please\s+)?(?:remind me\s+)?every year|,?\s*hər il(?:\s+xatırlat\S*)?|,?\s*xatırlat\S*)/g;
   function specialTitle(clause, date, lang) {
     var t = cleanTitle(clause, [date.text], lang).replace(SPECIAL_JUNK_RE, ' ');
@@ -413,7 +413,7 @@
         if (occ < sod(nowMs)) occ = nextDue(occ, { type: 'yearly' }, sod(nowMs) - 1);
         var st = specialTitle(clause, date, lang);
         if (st.length >= 2) {
-          var rem = { text: st, due: occ, repeat: { type: 'yearly' }, kind: /anniversary|ildönüm/.test(lower(clause)) ? 'anniversary' : 'birthday', source_text: clause };
+          var rem = { text: st, due: occ, repeat: { type: 'yearly' }, kind: /anniversary|ild[oö]n[uü]m/.test(lower(clause)) ? 'anniversary' : 'birthday', source_text: clause };
           reminders.push(rem); last = null;
           return;
         }
