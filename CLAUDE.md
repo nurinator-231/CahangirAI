@@ -18,3 +18,13 @@ Tests: `cd backend && python -m pytest -q tests`; `TZ=Asia/Baku node --test shar
 `./gradlew :app:testDebugUnitTest` (Gradle daemon needs JDK 25); live: `scripts/integration-test.sh`.
 
 Known gaps: the Windows app ignores reminder ownership; no Google/Gmail/Calendar/audio/STT endpoints exist.
+
+Status (2026-11-29):
+- **One Android app:** Cahangir Launcher (`com.cahangir.launcher`, repo `cahangir-launcher`). The old Android app in `app/`
+  (`com.cahangir.assistant`) is DEPRECATED and uninstalled from the S25: do not build, update or test it. Its source stays
+  until a separate cleanup removes it (entity drift test still references `EntitySpec.kt`).
+- Production (Debian, `100.114.91.32:8000`) runs backend 4.1.0, **schema 3**. Schema v4 (task intelligence columns,
+  `_apply_migration_v4`, additive) is merged but **not deployed**: deploy only with the user's OK, after a fresh backup and a
+  migration rehearsal on a copy of the production DB (the restart needs the user's sudo).
+- Planner (`shared/planner/planner.js`): task intelligence + adaptive replanning (plan/replan/evaluate/capacityReport);
+  40 cross-engine fixtures; the launcher runs it on Rhino.
