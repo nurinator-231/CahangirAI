@@ -157,3 +157,21 @@ test('evaluate flags hard violations', () => {
   const q = P.evaluate(result, { tasks, events: [], now: at(14, 9) });
   assert.equal(q.valid, false); assert.equal(q.outside_hours, 1); assert.equal(q.after_deadline, 1);
 });
+
+test('birthdays and anniversaries become yearly 00:00 reminders, not tasks (az + en)', () => {
+  const now = new Date(2026, 10, 29, 22, 0).getTime();
+  const r = P.parse("Anamın ad günü iyunun 12-sidir. Leyla's birthday is March 3, remind me every year. Toyumuzun ildönümü 20 avqust", now, {});
+  assert.strictEqual(r.tasks.length, 0);
+  assert.deepStrictEqual(r.reminders.map((x) => x.text), ['Anamın ad günü', "Leyla's birthday", 'Toyumuzun ildönümü']);
+  r.reminders.forEach((x) => {
+    const d = new Date(x.due);
+    assert.strictEqual(d.getHours() * 60 + d.getMinutes(), 0, 'midnight');
+    assert.ok(x.due > now, 'next occurrence is ahead');
+    assert.deepStrictEqual(x.repeat, { type: 'yearly' });
+  });
+  assert.strictEqual(r.reminders[2].kind, 'anniversary');
+  // every later year at 00:00, once a year
+  const next = P.nextDue(r.reminders[0].due, { type: 'yearly' }, r.reminders[0].due);
+  assert.strictEqual(new Date(next).getFullYear(), new Date(r.reminders[0].due).getFullYear() + 1);
+  assert.strictEqual(P.parse('Clean the garage', now, {}).reminders, undefined);
+});
