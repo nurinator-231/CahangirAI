@@ -91,6 +91,11 @@ def apply_push_item(conn, entity: str, raw: Dict[str, Any], device_id: str) -> T
         return "applied", rev, None
 
     item["created_at"] = existing["created_at"]  # creation time never changes
+    # Fields the client did not send keep the server value. Older clients (and clients
+    # that do not store every column, e.g. notify_devices) must not reset them to defaults.
+    for fname in ENTITIES[entity].fields:
+        if fname not in raw:
+            item[fname] = existing.get(fname)
     if _content(entity, existing) == _content(entity, item):
         return "noop", existing["server_rev"], None
 
@@ -172,3 +177,23 @@ def delta_since_time(conn, since_ms: int, entities: List[str]):
     for e in entities:
         out[e] = [row_to_dict(e, r) for r in conn.execute(f"SELECT * FROM {e} WHERE updated_at > ?;", (since_ms,))]
     return out
+
+
+def release_device_reminders(conn, device_id: str) -> int:
+    """Removes a device from every reminder's notify_devices (on revoke/unpair). A list that
+    becomes empty is stored as NULL ("not assigned"), so the reminder falls back to the
+    legacy behaviour instead of silently notifying nobody. Each change gets a new revision,
+    so other devices learn about it through normal sync. Returns the number of reminders changed."""
+    from app.entities import _id_list  # local import: entities is a leaf module
+
+    changed = 0
+    for row in conn.execute("SELECT * FROM reminders WHERE notify_devices IS NOT NULL;").fetchall():
+        current = json.loads(row["notify_devices"] or "[]")
+        if device_id not in current:
+            continue
+        data = dict(row)
+        data["notify_devices"] = _id_list("notify_devices", [d for d in current if d != device_id], ENTITIES["reminders"].fields["notify_devices"])
+        data["updated_at"] = now_ms()
+        _write_row(conn, "reminders", data, "server")
+        changed += 1
+    return changed

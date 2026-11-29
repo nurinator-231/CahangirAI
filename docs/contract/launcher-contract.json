@@ -1,0 +1,52 @@
+{
+  "contract": "cahangir-launcher-api",
+  "version": 1,
+  "sync_protocol": 2,
+  "min_server_schema": 3,
+  "note": "Every endpoint and field Cahangir Launcher uses. A byte-identical copy lives in cahangir-launcher (app/src/test/resources/contract/launcher-contract.json). Backend tests check it against the real FastAPI app; launcher tests check the Kotlin client against it. Change both copies together.",
+  "auth": {
+    "device": "Authorization: Bearer <device token>. 401 = unknown token (re-pair), 403 = revoked (re-pair), 429 = too many failed attempts from this address.",
+    "pairing": "Body field pairing_code (single-use, 10 min) or header X-Admin-Token. The admin token is never a device token.",
+    "none": "No credential."
+  },
+  "endpoints": [
+    {"id": "pair", "method": "POST", "path": "/api/auth/register-device", "auth": "pairing",
+     "request": ["device_id", "device_name", "platform", "pairing_code"], "response": ["device_id", "api_token"],
+     "errors": {"403": "invalid admin token or pairing code", "422": "invalid body", "429": "throttled"}},
+    {"id": "whoami", "method": "GET", "path": "/api/whoami", "auth": "device", "request": [], "response": ["device_id", "device_name", "platform"], "errors": {"401": "unknown", "403": "revoked"}},
+    {"id": "capabilities", "method": "GET", "path": "/api/capabilities", "auth": "device", "request": [],
+     "response": ["api_contract", "sync_protocol", "schema_version", "server_version", "features"], "errors": {"401": "unknown", "403": "revoked"}},
+    {"id": "rotate_token", "method": "POST", "path": "/api/auth/rotate-token", "auth": "device", "request": [],
+     "response": ["device_id", "api_token", "previous_valid_until"], "errors": {"401": "unknown", "403": "revoked"}},
+    {"id": "unpair", "method": "POST", "path": "/api/auth/unpair", "auth": "device", "request": [], "response": ["success", "device_id", "reminders_released"], "errors": {"401": "unknown", "403": "revoked"}},
+    {"id": "health", "method": "GET", "path": "/api/health", "auth": "none", "request": [], "response": ["status", "version", "schema_version"], "errors": {}},
+    {"id": "sync", "method": "POST", "path": "/api/sync", "auth": "device",
+     "request": ["device_id", "since_rev", "tasks", "reminders"],
+     "response": ["success", "protocol", "server_rev", "server_timestamp", "has_more", "acks", "conflicts", "rejected", "delta"],
+     "errors": {"401": "unknown", "403": "revoked", "413": "more than 5000 items: send in batches", "422": "invalid body"}},
+    {"id": "devices", "method": "GET", "path": "/api/devices", "auth": "device", "request": [],
+     "response_item": ["device_id", "device_name", "platform", "last_seen_at", "last_sync_at", "is_revoked"], "errors": {"401": "unknown", "403": "revoked"}},
+    {"id": "ai_chat", "method": "POST", "path": "/api/ai/chat", "auth": "device", "request": ["messages", "task"], "response": ["text", "provider", "model"],
+     "errors": {"429": "per-device AI limit (Retry-After)", "503": "detail.error=ai_unavailable: no free provider available"}}
+  ],
+  "entities": {
+    "tasks": ["id", "title", "description", "category", "priority", "deadline", "estimated_minutes", "status", "completed_at", "source", "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
+    "reminders": ["id", "text", "due", "snooze", "done", "repeat", "task_id", "kind", "notify_devices", "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
+    "memories": ["id", "category", "fact_text", "source", "created_at", "updated_at", "deleted", "server_rev"]
+  },
+  "sync_semantics": {
+    "push": "Pending rows of tasks/reminders with base_rev = last server_rev seen (null for new rows). Fields not sent keep the server value.",
+    "ack": "acks[entity][id] = new server revision. Process acks BEFORE applying the delta. Mark a row synced only if it was not edited locally while the request was in flight.",
+    "conflicts": "winner=server: the server copy is included in delta and replaces the local row; winner=client: the push was applied. Both versions are kept on the server (GET /api/sync/conflicts).",
+    "rejected": "Validation failures: the row stays pending locally and is reported to the user; it is not retried automatically until edited.",
+    "delta": "Rows with server_rev > since_rev, ordered, at most SYNC_PAGE_LIMIT per response. Store server_rev as the next since_rev; repeat while has_more (push only on the first page).",
+    "tombstones": "deleted=1 rows propagate deletions; they are never hard-deleted by the client before being acknowledged.",
+    "idempotency": "Sync pushes are idempotent (identical content = no-op). REST mutations accept Idempotency-Key."
+  },
+  "reminder_ownership": {
+    "field": "reminders.notify_devices: JSON array of device ids, or null (not assigned).",
+    "launcher": "Schedules a local notification only when its own device id is in notify_devices.",
+    "legacy_clients": "Clients that predate ownership notify for every reminder; the updated CahangirAI Android app notifies for null or lists containing its id.",
+    "cleanup": "Unpair/revoke removes the device id server-side; an emptied list becomes null."
+  }
+}

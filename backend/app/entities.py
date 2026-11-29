@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional, Tuple
 
 @dataclass(frozen=True)
 class F:
-    kind: str  # text | int | real | flag | json
+    kind: str  # text | int | real | flag | json | id_list
     default: Any = None
     nullable: bool = False
     max_len: int = 20000
@@ -49,6 +49,10 @@ ENTITIES: Dict[str, EntitySpec] = {
             "task_id": F("text", None, nullable=True, max_len=100),
             "event_id": F("text", None, nullable=True, max_len=100),
             "kind": F("text", "custom", choices=REMINDER_KINDS),
+            # Reminder notification ownership (schema v3): JSON array of device ids that may
+            # notify for this reminder. NULL = not assigned (legacy behaviour: clients that
+            # predate ownership notify; ownership-aware clients such as the launcher do not).
+            "notify_devices": F("id_list", None, nullable=True, max_len=2000),
         },
     ),
     "memories": EntitySpec(
@@ -132,7 +136,7 @@ COMMON = ("id", "created_at", "updated_at", "deleted", "server_rev", "origin_dev
 
 
 def sql_type(f: F) -> str:
-    base = {"text": "TEXT", "int": "INTEGER", "real": "REAL", "flag": "INTEGER", "json": "TEXT"}[f.kind]
+    base = {"text": "TEXT", "int": "INTEGER", "real": "REAL", "flag": "INTEGER", "json": "TEXT", "id_list": "TEXT"}[f.kind]
     if f.nullable:
         return base
     if f.kind in ("text", "json"):
@@ -159,6 +163,38 @@ class ValidationError(ValueError):
     pass
 
 
+MAX_NOTIFY_DEVICES = 20
+
+
+def _id_list(name: str, value: Any, f: F):
+    """A JSON array of distinct, non-empty device ids (stored as compact JSON text).
+    An empty list is stored as NULL ("not assigned") so a reminder can never end up
+    silently owned by nobody."""
+    if isinstance(value, str):
+        if not value.strip():
+            return None
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise ValidationError(f"{name}: must be a JSON array of device ids")
+    if not isinstance(value, list):
+        raise ValidationError(f"{name}: must be a JSON array of device ids")
+    out = []
+    for v in value:
+        if not isinstance(v, str) or not v.strip() or len(v) > 100:
+            raise ValidationError(f"{name}: invalid device id")
+        if v not in out:
+            out.append(v)
+    if len(out) > MAX_NOTIFY_DEVICES:
+        raise ValidationError(f"{name}: at most {MAX_NOTIFY_DEVICES} devices")
+    if not out:
+        return None
+    text = json.dumps(out, separators=(",", ":"), ensure_ascii=False)
+    if len(text) > f.max_len:
+        raise ValidationError(f"{name}: too long")
+    return text
+
+
 def _coerce(name: str, f: F, value: Any):
     if value is None:
         if f.nullable:
@@ -183,6 +219,8 @@ def _coerce(name: str, f: F, value: Any):
             if isinstance(value, str):
                 return 1 if value.lower() in ("1", "true", "yes") else 0
             return 1 if value else 0
+        if f.kind == "id_list":
+            return _id_list(name, value, f)
         if f.kind == "json":
             if isinstance(value, (dict, list)):
                 value = json.dumps(value, separators=(",", ":"), ensure_ascii=False)

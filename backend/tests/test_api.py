@@ -2,13 +2,24 @@
 from conftest import ADMIN
 
 
-def test_health_public(client):
+def test_health_public_is_minimal(client):
     r = client.get("/api/health")
     assert r.status_code == 200
     d = r.json()
     assert d["status"] == "healthy"
-    assert d["schema_version"] == 2
-    assert "server_rev" in d
+    assert d["schema_version"] == 3
+    # Resource usage and data counts are private.
+    for k in ("server_rev", "cpu_percent", "ram_used_mb", "registered_devices", "total_memories", "active_reminders", "db_size_bytes"):
+        assert k not in d
+    assert client.get("/api/health", headers={"Authorization": "Bearer nope"}).json().get("detail") is False
+
+
+def test_health_details_for_device_and_admin(client, make_device):
+    _, h = make_device("status")
+    d = client.get("/api/health", headers=h).json()
+    assert d["detail"] is True and "server_rev" in d and "registered_devices" in d
+    d = client.get("/api/health", headers={"X-Admin-Token": ADMIN}).json()
+    assert d["detail"] is True and "cpu_percent" in d
 
 
 def test_register_and_auth_errors(client, make_device):

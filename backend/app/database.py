@@ -10,7 +10,7 @@ from app.config import BACKUP_DIR, DB_PATH
 
 logger = logging.getLogger("cahangir.db")
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 def now_ms() -> int:
@@ -109,6 +109,9 @@ def init_db():
         if version < 2:
             _apply_migration_v2(conn)
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (2, ?);", (now_ms(),))
+        if version < 3:
+            _apply_migration_v3(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (3, ?);", (now_ms(),))
 
 
 def _columns(conn, table):
@@ -284,3 +287,40 @@ def _apply_migration_v2(conn: sqlite3.Connection):
         );
         """
     )
+
+
+def _apply_migration_v3(conn: sqlite3.Connection):
+    """v3 (launcher integration): reminder notification ownership, token rotation with a
+    short grace period, single-use pairing codes and idempotency keys for REST retries.
+    Purely additive: new nullable columns and new tables only. Rollback: an older backend
+    ignores the extra columns/tables, so restoring the pre-migration backup is only needed
+    to remove them (see docs/DEPLOYMENT.md)."""
+    _add_column(conn, "reminders", "notify_devices TEXT")
+    _add_column(conn, "devices", "prev_token_hash TEXT")
+    _add_column(conn, "devices", "prev_valid_until INTEGER NOT NULL DEFAULT 0")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_devices_prev_token ON devices(prev_token_hash);")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_codes (
+            code_hash TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER,
+            used_by TEXT
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS idempotency_keys (
+            device_id TEXT NOT NULL,
+            key TEXT NOT NULL,
+            fingerprint TEXT NOT NULL,
+            status_code INTEGER NOT NULL,
+            response_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (device_id, key)
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_idem_created ON idempotency_keys(created_at);")

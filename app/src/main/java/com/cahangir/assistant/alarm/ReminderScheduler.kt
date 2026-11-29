@@ -31,8 +31,9 @@ object ReminderScheduler {
     fun scheduleNextAlarm(context: Context) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val now = System.currentTimeMillis()
+        val me = com.cahangir.assistant.security.SecurityManager(context).deviceId
         val rows = try {
-            CahangirRepository.get(context).store.list("reminders")
+            CahangirRepository.get(context).store.list("reminders").filter { ReminderLogic.notifiesHere(it, me) }
         } catch (e: Exception) {
             Log.e(TAG, "Cannot read reminders", e); return
         }
@@ -59,7 +60,9 @@ object ReminderScheduler {
     fun processDue(context: Context, now: Long = System.currentTimeMillis()): List<Pair<JSONObject, ReminderLogic.Action>> {
         val repo = CahangirRepository.get(context)
         val out = mutableListOf<Pair<JSONObject, ReminderLogic.Action>>()
+        val me = com.cahangir.assistant.security.SecurityManager(context).deviceId
         for (r in repo.store.list("reminders")) {
+            if (!ReminderLogic.notifiesHere(r, me)) continue
             if (!ReminderLogic.isDue(r, now)) continue
             val a = ReminderLogic.decide(r, now)
             if (a.nextDue != null) {

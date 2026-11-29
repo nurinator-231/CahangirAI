@@ -10,6 +10,7 @@ A personal assistant for planning and remembering — on Android, Windows and yo
 | Configuration (server, AI providers, apps) | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) |
 | Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Tests & manual verification | [docs/TESTING.md](docs/TESTING.md) |
+| Cahangir Launcher integration (contract, security, sync, ownership, deployment) | [docs/LAUNCHER_INTEGRATION.md](docs/LAUNCHER_INTEGRATION.md) |
 | Build outputs | `release/v1.0.0/` (APK, Windows installer, SHA256SUMS) |
 
 ## Repository layout
@@ -30,7 +31,7 @@ docs/           Documentation
 cd backend && python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest && .venv/bin/python -m pytest -q tests
 
 # Planner engine
-TZ=Asia/Baku node --test shared/planner/planner.test.js
+TZ=Asia/Baku node --test shared/planner/*.test.js   # unit tests + cross-engine fixtures check
 
 # Windows app (on Windows: npx tauri build)
 cd desktop && npm ci && npx tsc --noEmit && npm run build && (cd src-tauri && cargo test --lib)
@@ -42,6 +43,6 @@ cd desktop && npm ci && npx tsc --noEmit && npm run build && (cd src-tauri && ca
 scripts/integration-test.sh
 ```
 
-After editing `shared/planner/planner.js`, run `scripts/sync-shared.sh` (a test fails if the Android copy is stale).
+After editing `shared/planner/planner.js`, run `scripts/sync-shared.sh ../cahangir-launcher` (regenerates the fixtures and copies the planner, fixtures and contract; tests fail if a copy is stale).
 
 Older Azerbaijani overview: [ARCHITECTURE.md](ARCHITECTURE.md) (pre-1.0).

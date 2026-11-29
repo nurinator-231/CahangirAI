@@ -1,3 +1,4 @@
+import hashlib
 import json
 import secrets
 import time
@@ -5,9 +6,22 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
-from app.auth import admin_dependency, hash_token, verify_admin_token, verify_device_token
-from app.database import get_db, get_meta, set_meta
-from app.models import DeviceItem, DeviceRegisterRequest, DeviceRegisterResponse, DeviceRevokeRequest
+from app.auth import (
+    ROTATION_GRACE_MS, _check_throttle, _client_key, _record_failure, admin_dependency, hash_token,
+    verify_admin_token, verify_device_token,
+)
+from app.config import APP_VERSION
+from app.database import get_db, get_meta, now_ms, schema_version, set_meta
+from app.models import (
+    CapabilitiesResponse, DeviceItem, DeviceRegisterRequest, DeviceRegisterResponse, DeviceRevokeRequest,
+    PairingCodeResponse, TokenRotateResponse, WhoAmIResponse,
+)
+from app.sync_engine import release_device_reminders
+
+API_CONTRACT_VERSION = 1
+SYNC_PROTOCOL_VERSION = 2
+PAIRING_CODE_TTL_MS = 10 * 60 * 1000
+_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication & Devices"])
 devices_router = APIRouter(prefix="/api", tags=["Authentication & Devices"])
@@ -36,15 +50,57 @@ def rotate_mesh_key(conn):
     set_meta(conn, "mesh_key_id", str(key_id))
 
 
+def _code_hash(code: str) -> str:
+    normalized = code.strip().upper().replace("-", "").replace(" ", "")
+    return hashlib.sha256(("pair:" + normalized).encode()).hexdigest()
+
+
+@router.post("/pairing-codes", response_model=PairingCodeResponse)
+def create_pairing_code(_: bool = Depends(admin_dependency)):
+    """Creates a single-use pairing code (valid 10 minutes), so the admin token itself
+    never has to be typed into a phone. Also available on the server as
+    `python -m app.pairing create`."""
+    return issue_pairing_code()
+
+
+def issue_pairing_code() -> PairingCodeResponse:
+    raw = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(8))
+    code = raw[:4] + "-" + raw[4:]
+    now = now_ms()
+    with get_db() as conn:
+        conn.execute("DELETE FROM pairing_codes WHERE expires_at < ?;", (now - 86400_000,))
+        conn.execute(
+            "INSERT INTO pairing_codes (code_hash, created_at, expires_at) VALUES (?, ?, ?);",
+            (_code_hash(code), now, now + PAIRING_CODE_TTL_MS),
+        )
+    return PairingCodeResponse(code=code, expires_at=now + PAIRING_CODE_TTL_MS)
+
+
+def _consume_pairing_code(conn, code: str, device_id: str, request: Request) -> None:
+    key = _client_key(request)
+    _check_throttle(key)
+    now = now_ms()
+    cur = conn.execute(
+        "UPDATE pairing_codes SET used_at = ?, used_by = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?;",
+        (now, device_id, _code_hash(code), now),
+    )
+    if cur.rowcount != 1:
+        _record_failure(key)
+        raise HTTPException(status_code=403, detail="Invalid, expired or already used pairing code.")
+
+
 @router.post("/register-device", response_model=DeviceRegisterResponse)
 def register_device(req: DeviceRegisterRequest, request: Request, x_admin_token: Optional[str] = Header(None)):
-    """Pairs a device (Android phone, Windows PC) using the admin pairing token
-    (body field or X-Admin-Token header). Re-pairing an existing device id issues a
-    new token and invalidates the previous one."""
-    verify_admin_token(x_admin_token or req.admin_token, request)
+    """Pairs a device (Android phone, Windows PC) using either a single-use pairing code
+    (`pairing_code`) or the admin pairing token (X-Admin-Token header or body field).
+    Re-pairing an existing device id issues a new token and invalidates the previous one."""
     now = int(time.time() * 1000)
     api_token = f"cg_{secrets.token_urlsafe(32)}"
     with get_db() as conn:
+        if req.pairing_code:
+            _consume_pairing_code(conn, req.pairing_code, req.device_id, request)
+        else:
+            verify_admin_token(x_admin_token or req.admin_token, request)
         conn.execute(
             """
             INSERT INTO devices (device_id, device_name, token_hash, created_at, last_seen_at, is_revoked, platform)
@@ -54,6 +110,7 @@ def register_device(req: DeviceRegisterRequest, request: Request, x_admin_token:
                 token_hash = excluded.token_hash,
                 last_seen_at = excluded.last_seen_at,
                 platform = CASE WHEN excluded.platform != '' THEN excluded.platform ELSE devices.platform END,
+                prev_token_hash = NULL, prev_valid_until = 0,
                 is_revoked = 0;
             """,
             (req.device_id, req.device_name, hash_token(api_token), now, now, req.platform),
@@ -79,11 +136,47 @@ def revoke_device(req: DeviceRevokeRequest, request: Request, x_admin_token: Opt
     device can no longer talk to the other devices directly either."""
     verify_admin_token(x_admin_token or req.admin_token, request)
     with get_db() as conn:
-        cur = conn.execute("UPDATE devices SET is_revoked = 1 WHERE device_id = ?;", (req.device_id,))
-        if cur.rowcount == 0:
+        released = _revoke(conn, req.device_id)
+        if released is None:
             raise HTTPException(status_code=404, detail="Device not found")
-        rotate_mesh_key(conn)
-    return {"success": True, "message": f"Device '{req.device_id}' revoked."}
+    return {"success": True, "message": f"Device '{req.device_id}' revoked.", "reminders_released": released}
+
+
+def _revoke(conn, device_id: str) -> Optional[int]:
+    cur = conn.execute(
+        "UPDATE devices SET is_revoked = 1, prev_token_hash = NULL, prev_valid_until = 0 WHERE device_id = ?;", (device_id,)
+    )
+    if cur.rowcount == 0:
+        return None
+    rotate_mesh_key(conn)
+    return release_device_reminders(conn, device_id)
+
+
+@router.post("/rotate-token", response_model=TokenRotateResponse)
+def rotate_token(device_id: str = Depends(verify_device_token)):
+    """Issues a new device token. The previous token stays valid for 10 minutes or until
+    the new one is first used, whichever comes first, so a lost response can be retried."""
+    api_token = f"cg_{secrets.token_urlsafe(32)}"
+    until = now_ms() + ROTATION_GRACE_MS
+    with get_db() as conn:
+        row = conn.execute("SELECT token_hash, prev_token_hash, prev_valid_until FROM devices WHERE device_id = ?;", (device_id,)).fetchone()
+        # When called with the previous token (retry after a lost response), keep that one as
+        # the grace token; otherwise the current token becomes the grace token.
+        prev = row["prev_token_hash"] if row["prev_token_hash"] and row["prev_valid_until"] > now_ms() else row["token_hash"]
+        conn.execute(
+            "UPDATE devices SET token_hash = ?, prev_token_hash = ?, prev_valid_until = ? WHERE device_id = ?;",
+            (hash_token(api_token), prev, until, device_id),
+        )
+    return TokenRotateResponse(device_id=device_id, api_token=api_token, previous_valid_until=until)
+
+
+@router.post("/unpair")
+def unpair(device_id: str = Depends(verify_device_token)):
+    """The calling device removes itself: its token stops working immediately, the P2P mesh
+    key is rotated and the device is removed from every reminder's notify_devices."""
+    with get_db() as conn:
+        released = _revoke(conn, device_id)
+    return {"success": True, "device_id": device_id, "reminders_released": released or 0}
 
 
 @devices_router.get("/devices", response_model=List[DeviceItem])
@@ -106,9 +199,42 @@ def p2p_credentials(device_id: str = Depends(verify_device_token)):
         }
 
 
-@devices_router.get("/whoami")
+@devices_router.get("/whoami", response_model=WhoAmIResponse)
 def whoami(device_id: str = Depends(verify_device_token)):
-    return {"device_id": device_id}
+    with get_db() as conn:
+        row = conn.execute("SELECT device_name, platform FROM devices WHERE device_id = ?;", (device_id,)).fetchone()
+    return WhoAmIResponse(device_id=device_id, device_name=row["device_name"] if row else "", platform=(row["platform"] or "") if row else "")
+
+
+@devices_router.get("/capabilities", response_model=CapabilitiesResponse)
+def capabilities(device_id: str = Depends(verify_device_token)):
+    """Feature flags reflect what is implemented and configured on this server. Google,
+    Gmail, Calendar, audio upload and speech-to-text do not exist in this backend yet."""
+    from app.ai.router import get_router
+
+    ai = any(p["available"] for p in get_router().status())
+    with get_db() as conn:
+        ver = schema_version(conn)
+    return CapabilitiesResponse(
+        api_contract=API_CONTRACT_VERSION,
+        sync_protocol=SYNC_PROTOCOL_VERSION,
+        schema_version=ver,
+        server_version=APP_VERSION,
+        features={
+            "sync": True,
+            "reminder_ownership": True,
+            "token_rotation": True,
+            "pairing_codes": True,
+            "idempotency_keys": True,
+            "ai_chat": ai,
+            "ai_parse": ai,
+            "google_oauth": False,
+            "gmail": False,
+            "google_calendar": False,
+            "audio_upload": False,
+            "speech_to_text": False,
+        },
+    )
 
 
 def record_device_sync(conn, device_id: str, p2p) -> None:

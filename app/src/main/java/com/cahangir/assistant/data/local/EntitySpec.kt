@@ -20,7 +20,10 @@ object Entities {
                 Col("user_id", Kind.TEXT, "default"), Col("text", Kind.TEXT), Col("due", Kind.NULL_INT),
                 Col("snooze", Kind.NULL_INT), Col("done", Kind.INT, "0"), Col("timer", Kind.INT, "0"),
                 Col("repeat", Kind.JSON), Col("task_id", Kind.NULL_TEXT), Col("event_id", Kind.NULL_TEXT),
-                Col("kind", Kind.TEXT, "custom")
+                Col("kind", Kind.TEXT, "custom"),
+                // Notification ownership (backend schema v3). This app never assigns it; it only
+                // honours it (see ReminderLogic.notifiesHere) and never pushes a null value.
+                Col("notify_devices", Kind.JSON)
             )
         ),
         EntitySpec(
