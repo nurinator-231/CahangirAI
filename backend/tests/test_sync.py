@@ -1,4 +1,5 @@
 """Synchronization: v2 revision protocol, conflicts, tombstones, legacy v1 clients."""
+import json
 
 
 def sync(client, h, dev, since_rev=0, **items):
@@ -177,3 +178,21 @@ def test_rest_write_visible_to_sync(client, make_device):
     client.post("/api/tasks", headers=ha, json={"id": "t_rest", "title": "From REST"})
     rb = sync(client, hb, b, cur)
     assert any(t["id"] == "t_rest" for t in rb["delta"]["tasks"])
+
+
+def test_older_client_never_wipes_task_intelligence_fields(client, make_device):
+    """Schema v4: the launcher sets difficulty/dependencies/subtask fields; an older client (old Android
+    app, Windows app) that edits the same task without sending them must not reset them to null."""
+    d1, h1 = make_device("launcher")
+    d2, h2 = make_device("old_app")
+    r = sync(client, h1, d1, 0, tasks=[task("tsk_v4", "Essay", 2000, difficulty=4, energy="high", depends_on=["tsk_read"],
+                                             parent_id="tsk_course", sort_order=2, actual_minutes=95, estimate_source="explicit",
+                                             parse_confidence=0.8)])
+    rev = r["acks"]["tasks"]["tsk_v4"]
+    r2 = sync(client, h2, d2, 0, tasks=[task("tsk_v4", "Essay (edited)", 3000, base_rev=rev)])
+    assert r2["conflicts"] == []
+    got = [t for t in sync(client, h1, d1, r["server_rev"])["delta"]["tasks"] if t["id"] == "tsk_v4"][0]
+    assert got["title"] == "Essay (edited)"
+    depends = got["depends_on"] if isinstance(got["depends_on"], list) else json.loads(got["depends_on"])
+    assert (got["difficulty"], got["energy"], depends, got["parent_id"], got["sort_order"], got["actual_minutes"],
+            got["estimate_source"], got["parse_confidence"]) == (4, "high", ["tsk_read"], "tsk_course", 2, 95, "explicit", 0.8)

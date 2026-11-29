@@ -30,7 +30,14 @@
     granularityMinutes: 15,
     deadlineReminderHours: [24, 2],
     blockReminderMinutes: 10,
-    eventReminderMinutes: 15
+    eventReminderMinutes: 15,
+    // Optional (off by default so schedule() behaves as before; plan() turns them on):
+    reservePercent: 0,        // keep this share of each day's free working time unplanned (flexibility)
+    maxDeepMinutesInRow: 0,   // after this much demanding work in a row, take a long break (0 = off)
+    longBreakMinutes: 20,
+    peakStart: null,          // 'HH:MM': demanding work prefers this window on its day (energy)
+    peakEnd: null,
+    orderBy: 'deadline'       // 'deadline' (classic) or 'score' (explainable priority score, see priorityScore)
   };
 
   var PRIORITY_WEIGHT = { urgent: 3, high: 2, medium: 1, low: 0 };
@@ -363,11 +370,13 @@
     var nowMs = now instanceof Date ? now.getTime() : (now || Date.now());
     var lang = opts.lang || (/[əıöüşçğ]/i.test(text) ? 'az' : 'en');
     var clauses = splitClauses(text);
-    var tasks = [], events = [], questions = [], notes = [];
+    var tasks = [], events = [], questions = [], notes = [], intents = [];
     var globalPriority = priorityOf(text);
     var last = null;
 
     clauses.forEach(function (clause) {
+      var intent = detectIntent(clause);
+      if (intent) { intents.push(intent); last = null; return; }
       var dur = findDuration(clause);
       if (isDurationOnly(clause, dur) && last) {
         if (last.kind === 'task' && last.item.estimated_minutes == null) last.item.estimated_minutes = dur.minutes;
@@ -437,7 +446,8 @@
         text: lang === 'en' ? 'How long is "' + e.title + '"? (I will assume ' + DEFAULT_PREFS.defaultEventMinutes + ' min when finding free time.)'
           : '"' + e.title + '" nə qədər davam edir? (Boş vaxt hesablanarkən ' + DEFAULT_PREFS.defaultEventMinutes + ' dəq. götürüləcək.)' });
     });
-    return { tasks: tasks, events: events, questions: questions, notes: notes, lang: lang };
+    // 'intents' only when a command was found, so results for ordinary input stay exactly as before.
+    return { tasks: tasks, events: events, questions: questions, notes: notes, lang: lang, intents: intents.length ? intents : undefined };
   }
 
   /* ------------------------------------------------------------------ *
@@ -538,6 +548,11 @@
     var allowLate = {}; (input.allowLate || []).forEach(function (id) { allowLate[id] = true; });
     var release = {}; (input.release || []).forEach(function (id) { release[id] = true; });
     var boost = {}; (input.boost || []).forEach(function (id) { boost[id] = true; });
+    var notBefore = input.notBefore || {}; // taskId -> earliest start (e.g. "move unfinished to tomorrow")
+    // Extra busy time that is not an event (an overrunning session, "I'm not available 14-16"): treated like a commitment.
+    var extraBusy = (input.busy || []).filter(function (x) { return x && x.end > x.start; }).map(function (x) {
+      return { start: x.start, end: x.end, event: { id: x.id || 'busy', title: x.label || (lang === 'en' ? 'busy' : 'məşğul') } };
+    });
     tasks = tasks.map(function (t) { return boost[t.id] ? Object.assign({}, t, { priority: 'urgent', _boosted: true }) : t; });
     if (input.extendMinutes) {
       var de = hm(prefs.dayEnd), total = Math.min(23 * 60 + 59, de[0] * 60 + de[1] + input.extendMinutes);
@@ -546,6 +561,13 @@
     var occ = expandEvents(input.events, sod(nowMs) - DAY, horizonEnd, prefs).filter(function (o) { return !o.event.all_day; });
     var buf = prefs.eventBufferMinutes * MIN;
     var busy = occ.map(function (o) { return { start: o.start - buf, end: o.end + buf, label: o.event.title, kind: 'event' }; });
+    extraBusy.forEach(function (x) { busy.push({ start: x.start, end: x.end, label: x.event.title, kind: 'busy' }); });
+    var fixedIv = occ.concat(extraBusy);
+    // Free working minutes per day before any task work (for the optional daily reserve).
+    var dayFree = {}, dayTotal = {};
+    if (prefs.reservePercent > 0) freeIntervals(busy, start, horizonEnd, prefs).forEach(function (f) {
+      dayFree[sod(f.start)] = (dayFree[sod(f.start)] || 0) + Math.floor((f.end - f.start) / MIN);
+    });
     var conflicts = [], remove = [], keep = [], add = [], explanations = {}, unscheduled = [];
 
     // Overlapping fixed commitments.
@@ -577,7 +599,7 @@
         // A past confirmed session that was not marked done: assume it happened only if user marks it.
         keep.push(b); return;
       }
-      var clash = occ.filter(function (o) { return overlaps(iv, o); });
+      var clash = fixedIv.filter(function (o) { return overlaps(iv, o); });
       if (clash.length) {
         if (b.locked) {
           keep.push(b); busy.push({ start: b.start_at, end: b.end_at + prefs.breakMinutes * MIN, kind: 'block' });
@@ -596,15 +618,29 @@
       }
       keep.push(b); busy.push({ start: b.start_at, end: b.end_at + prefs.breakMinutes * MIN, kind: 'block' });
       planned[b.task_id] = (planned[b.task_id] || 0) + mins;
+      dayTotal[sod(b.start_at)] = (dayTotal[sod(b.start_at)] || 0) + mins;
     });
 
     function sortKey(t) {
       var d = t.deadline != null ? t.deadline : nowMs + (prefs.horizonDays + 30) * DAY;
       return d - (PRIORITY_SHIFT_MS[t.priority] || 0);
     }
-    var queue = tasks.slice().sort(function (a, b) {
+    var byScore = prefs.orderBy === 'score';
+    var queue = orderByDependencies(tasks.slice().sort(function (a, b) {
+      if (byScore && (b._score || 0) !== (a._score || 0)) return (b._score || 0) - (a._score || 0);
       return sortKey(a) - sortKey(b) || (PRIORITY_WEIGHT[b.priority] || 1) - (PRIORITY_WEIGHT[a.priority] || 1) || (a.created_at || 0) - (b.created_at || 0);
-    });
+    }), taskById);
+    var deepDone = []; // demanding sessions placed so far (for long breaks)
+    function deepRunBefore(ms) { // minutes of demanding work ending right before ms (short breaks do not interrupt a run)
+      var run = 0, cur = ms, gap = (prefs.breakMinutes + prefs.granularityMinutes) * MIN, changed = true;
+      while (changed) {
+        changed = false;
+        for (var q = 0; q < deepDone.length; q++) if (deepDone[q].end <= cur && cur - deepDone[q].end <= gap) {
+          run += (deepDone[q].end - deepDone[q].start) / MIN; cur = deepDone[q].start; changed = true; break;
+        }
+      }
+      return run;
+    }
 
     var dayUse = {}; // task_id|day -> minutes
     function dayKey(id, ms) { return id + '|' + sod(ms); }
@@ -616,30 +652,69 @@
       }
       var remaining = t.estimated_minutes - (planned[t.id] || 0);
       if (remaining <= 0) return;
+      // Dependencies: start only after every open prerequisite's last session.
+      var depEnd = 0, blockedBy = null;
+      (t.depends_on || []).forEach(function (d) {
+        var dt = taskById[d];
+        if (!dt || !isOpenTask(dt) || blockedBy) return;
+        var ends = add.concat(keep).filter(function (b) { return b.task_id === d && b.status !== 'skipped'; }).map(function (b) { return b.end_at; });
+        if (!ends.length) blockedBy = dt; else depEnd = Math.max(depEnd, Math.max.apply(null, ends));
+      });
+      if (blockedBy) {
+        unscheduled.push({ task_id: t.id, reason: 'blocked', depends_on: blockedBy.id,
+          message: lang === 'en' ? '"' + t.title + '" waits for "' + blockedBy.title + '", which is not scheduled yet.'
+            : '"' + t.title + '" "' + blockedBy.title + '" tapşırığını gözləyir, o isə hələ planlaşdırılmayıb.' });
+        return;
+      }
+      var tStart = Math.max(start, depEnd ? ceilTo(depEnd + prefs.breakMinutes * MIN, prefs.granularityMinutes) : 0, notBefore[t.id] || 0);
+      var deep = !!t._deep;
       var overdue = t.deadline != null && t.deadline <= nowMs;
       var limit = (t.deadline != null && !allowLate[t.id] && !overdue) ? Math.min(t.deadline, horizonEnd) : horizonEnd;
       var sessions = 0, placedBlocks = [];
       var guard = 0;
+      // How long a session of t could be in free interval f when starting at 'from' (0 = it does not fit).
+      var fitMinutes = function (f, from) {
+        var used = dayUse[dayKey(t.id, from)] || 0;
+        var dayCap = prefs.maxTaskMinutesPerDay - used;
+        if (prefs.reservePercent > 0) dayCap = Math.min(dayCap, Math.floor((dayFree[sod(from)] || 0) * (1 - prefs.reservePercent / 100)) - (dayTotal[sod(from)] || 0));
+        if (dayCap < Math.min(prefs.minSessionMinutes, remaining)) return 0;
+        var avail = Math.floor((f.end - from) / MIN);
+        var l = Math.min(prefs.maxSessionMinutes, remaining, avail, dayCap);
+        if (l < Math.min(prefs.minSessionMinutes, remaining)) return 0;
+        // Avoid leaving a useless tiny remainder.
+        if (remaining - l > 0 && remaining - l < prefs.minSessionMinutes && l - (prefs.minSessionMinutes - (remaining - l)) >= prefs.minSessionMinutes) {
+          l -= prefs.minSessionMinutes - (remaining - l);
+        }
+        return l;
+      };
       while (remaining > 0 && guard++ < 500) {
-        var free = freeIntervals(busy, start, limit, prefs);
+        var free = freeIntervals(busy, tStart, limit, prefs);
         var placed = false;
         for (var k = 0; k < free.length; k++) {
-          var f = free[k];
-          var used = dayUse[dayKey(t.id, f.start)] || 0;
-          var dayCap = prefs.maxTaskMinutesPerDay - used;
-          if (dayCap < Math.min(prefs.minSessionMinutes, remaining)) continue;
-          var avail = Math.floor((f.end - f.start) / MIN);
-          var len = Math.min(prefs.maxSessionMinutes, remaining, avail, dayCap);
-          if (len < Math.min(prefs.minSessionMinutes, remaining)) continue;
-          // Avoid leaving a useless tiny remainder.
-          if (remaining - len > 0 && remaining - len < prefs.minSessionMinutes && len - (prefs.minSessionMinutes - (remaining - len)) >= prefs.minSessionMinutes) {
-            len -= prefs.minSessionMinutes - (remaining - len);
+          var f = free[k], bs = f.start, len = fitMinutes(f, bs);
+          if (!len) continue;
+          // Energy: demanding work prefers the peak window of the same day, if a session fits there.
+          if (deep && prefs.peakStart && prefs.peakEnd) {
+            var ps = hm(prefs.peakStart), pe = hm(prefs.peakEnd), day0 = sod(bs);
+            var peakS = atTime(day0, ps[0], ps[1]), peakE = atTime(day0, pe[0], pe[1]);
+            if (bs < peakS || bs >= peakE) {
+              for (var k2 = k; k2 < free.length && sod(free[k2].start) === day0; k2++) {
+                var cand = Math.max(free[k2].start, peakS);
+                if (cand >= peakE || cand >= free[k2].end) continue;
+                var l2 = fitMinutes(free[k2], cand);
+                if (l2 >= Math.min(len, remaining)) { bs = cand; len = l2; break; }
+              }
+            }
           }
-          var bs = f.start, be = f.start + len * MIN;
+          var be = bs + len * MIN;
           var blk = { id: blockId(t.id, bs), task_id: t.id, start_at: bs, end_at: be, status: 'confirmed', locked: 0, reason: '' };
           placedBlocks.push(blk);
-          busy.push({ start: bs, end: be + prefs.breakMinutes * MIN, kind: 'block' });
-          dayUse[dayKey(t.id, bs)] = used + len;
+          var brk = prefs.breakMinutes;
+          if (deep && prefs.maxDeepMinutesInRow > 0 && deepRunBefore(bs) + len >= prefs.maxDeepMinutesInRow) brk = Math.max(brk, prefs.longBreakMinutes);
+          if (deep) deepDone.push({ start: bs, end: be });
+          busy.push({ start: bs, end: be + brk * MIN, kind: 'block' });
+          dayUse[dayKey(t.id, bs)] = (dayUse[dayKey(t.id, bs)] || 0) + len;
+          dayTotal[sod(bs)] = (dayTotal[sod(bs)] || 0) + len;
           remaining -= len; sessions++; placed = true;
           break;
         }
@@ -818,13 +893,391 @@
       text: (en ? 'In ' + prefs.eventReminderMinutes + ' min: ' : prefs.eventReminderMinutes + ' dəq sonra: ') + ev.title + ' (' + fmtClock(ev.start_at) + ')' };
   }
 
+  /* ------------------------------------------------------------------ *
+   * Task intelligence: difficulty, duration, priority, subtasks.
+   * Every derived value says where it came from: 'explicit' (the user said it),
+   * 'learned' (from the user's own completed work), 'estimated' (rules) or
+   * 'unknown' (no signal at all), plus a confidence 0..1. Nothing the user stated
+   * explicitly is ever overwritten; learned corrections are only suggested.
+   * ------------------------------------------------------------------ */
+  function round2(x) { return Math.round(x * 100) / 100; }
+  function roundTo(x, step) { return Math.max(step, Math.round(x / step) * step); }
+  function textOf(t) { return lower((t.title || '') + ' ' + (t.description || '') + ' ' + (t.source_text || '')); }
+
+  var CATEGORY_BASE_MINUTES = { study: 90, work: 60, health: 45, finance: 20, home: 40, social: 60, personal: 20, general: 45 };
+  var DIFFICULTY_FACTOR = { 1: 0.4, 2: 0.7, 3: 1, 4: 1.6, 5: 2.4 };
+  var VERY_HARD_WORDS = /\b(very difficult|very hard|extremely (hard|difficult)|thesis|dissertation|final exam)\b|çox çətin|dissertasiya|buraxılış/;
+  var HARD_WORDS = /\b(difficult|hard|complex|complicated|challenging|presentation|research|project|exam|exams|report|essay|programming|implement|design|analy[sz]e|analysis|cybersecurity)\b|çətin|mürəkkəb|təqdimat|araşdırma|tədqiqat|layihə|imtahan|hesabat|referat|proqram|təhlil|kibertəhlükəsizlik/;
+  var EASY_WORDS = /\b(easy|simple|quick|small|short|call|buy|pay|send|reply|text|book|pick up|check|remind)\b|asan|sadə|kiçik|zəng|ödə|göndər|cavab ver|yoxla/;
+  var IMPORTANT_WORDS = /\b(exam|final|submit|presentation|interview|thesis|grade|graded)\b|imtahan|təhvil|təqdimat|müsahibə|qiymət/;
+  var PRIORITY_POINTS = { urgent: 40, high: 30, medium: 18, low: 8 };
+
+  /** Difficulty 1 (very easy) .. 5 (very difficult). An explicit t.difficulty always wins. */
+  function classifyDifficulty(t, history) {
+    if (t.difficulty >= 1 && t.difficulty <= 5) return { level: Math.round(t.difficulty), confidence: 1, source: 'explicit', reasons: ['explicit'] };
+    var s = textOf(t), level = 3, reasons = [], signals = 0;
+    if (VERY_HARD_WORDS.test(s)) { level = 5; reasons.push('very_hard_words'); signals++; }
+    else if (HARD_WORDS.test(s)) { level = 4; reasons.push('complex_words'); signals++; }
+    else if (EASY_WORDS.test(s)) { level = 2; reasons.push('simple_words'); signals++; }
+    if (t.estimated_minutes > 0) {
+      signals++;
+      if (t.estimated_minutes >= 240) { level = Math.max(level, 4); reasons.push('long'); }
+      else if (t.estimated_minutes <= 20) { level = Math.min(level, 2); reasons.push('short'); }
+    }
+    if (t.subtasks && t.subtasks.length >= 5) { level = Math.min(5, level + 1); reasons.push('many_steps'); signals++; }
+    if (t.depends_on && t.depends_on.length) reasons.push('has_dependencies');
+    var familiar = (history || []).filter(function (h) { return h.category === t.category && h.actual_minutes > 0; }).length;
+    if (familiar >= 5 && level > 1) { level -= 1; reasons.push('familiar'); signals++; }
+    return { level: level, confidence: round2(Math.min(0.8, 0.3 + 0.15 * signals)), source: signals ? 'estimated' : 'unknown', reasons: reasons };
+  }
+
+  /**
+   * How much longer (or shorter) the user's work really takes than planned, from completed work
+   * history [{category, estimated_minutes, actual_minutes}]. Needs 3+ samples; adapts gradually
+   * (full weight from 10 samples) and is clamped to 0.5..2.5.
+   */
+  function learnedRatio(history, category) {
+    var r = (history || []).filter(function (h) {
+      return h && h.estimated_minutes > 0 && h.actual_minutes > 0 && (!category || h.category === category);
+    }).slice(-20).map(function (h) { return h.actual_minutes / h.estimated_minutes; }).sort(function (a, b) { return a - b; });
+    if (r.length < 3) return null;
+    var median = r.length % 2 ? r[(r.length - 1) / 2] : (r[r.length / 2 - 1] + r[r.length / 2]) / 2;
+    var weight = Math.min(1, r.length / 10);
+    return { ratio: round2(clamp(1 + (median - 1) * weight, 0.5, 2.5)), samples: r.length };
+  }
+
+  /** Duration estimate with a range. An explicit estimate is kept; a learned correction is only suggested. */
+  function estimateDuration(t, history, difficulty) {
+    var learned = learnedRatio(history, t.category) || learnedRatio(history, null);
+    if (t.estimated_minutes > 0) {
+      var e = t.estimated_minutes;
+      var out = { minutes: e, min: roundTo(e * 0.8, 5), max: roundTo(e * 1.3, 5), confidence: 0.9, source: 'explicit' };
+      if (learned && Math.abs(learned.ratio - 1) >= 0.15) { out.suggested_minutes = roundTo(e * learned.ratio, 5); out.learned_ratio = learned.ratio; }
+      return out;
+    }
+    var subs = (t.subtasks || []).filter(function (x) { return x && x.estimated_minutes > 0; });
+    if (subs.length && subs.length === (t.subtasks || []).length) {
+      var sum = subs.reduce(function (a, x) { return a + x.estimated_minutes; }, 0);
+      return { minutes: sum, min: roundTo(sum * 0.8, 5), max: roundTo(sum * 1.4, 5), confidence: 0.6, source: 'subtasks' };
+    }
+    var level = (difficulty || classifyDifficulty(t, history)).level;
+    var m = (CATEGORY_BASE_MINUTES[t.category] || 45) * DIFFICULTY_FACTOR[level];
+    var source = 'estimated', conf = 0.35;
+    if (learned) { m *= learned.ratio; source = 'learned'; conf = round2(0.45 + Math.min(0.3, learned.samples * 0.03)); }
+    m = roundTo(Math.max(10, m), 5);
+    return { minutes: m, min: roundTo(m * 0.6, 5), max: roundTo(m * 1.6, 5), confidence: conf, source: source };
+  }
+
+  /**
+   * Explainable priority score 0..100 (not deadline alone): the user's priority, urgency as
+   * slack (time left minus work left), importance words, tasks waiting for this one and
+   * difficulty (hard work with a deadline should start early). reasons[] lists every factor.
+   */
+  function priorityScore(t, nowMs, ctx) {
+    ctx = ctx || {};
+    var reasons = [], base = PRIORITY_POINTS[t.priority] || PRIORITY_POINTS.medium, score = base;
+    reasons.push({ factor: 'priority', points: base, value: t.priority || 'medium' });
+    var work = t.estimated_minutes > 0 ? t.estimated_minutes : estimateDuration(t, ctx.history).minutes;
+    var remaining = Math.max(0, work - (t.done_minutes || 0));
+    if (t.deadline != null) {
+      var hoursLeft = (t.deadline - nowMs) / HOUR;
+      var slack = hoursLeft - remaining / 60 * 3; // roughly a third of the remaining hours are usable for focused work
+      var u = hoursLeft <= 0 ? 35 : slack <= 0 ? 32 : slack < 24 ? 25 : slack < 72 ? 15 : slack < 168 ? 8 : 3;
+      score += u;
+      reasons.push({ factor: hoursLeft <= 0 ? 'overdue' : 'deadline', points: u, value: Math.round(hoursLeft) });
+    }
+    if (IMPORTANT_WORDS.test(textOf(t))) { score += 8; reasons.push({ factor: 'importance', points: 8 }); }
+    var waiting = (ctx.tasks || []).filter(function (o) { return o.depends_on && o.depends_on.indexOf(t.id) >= 0 && isOpenTask(o); }).length;
+    if (waiting) { var w = Math.min(15, 5 * waiting); score += w; reasons.push({ factor: 'blocks_others', points: w, value: waiting }); }
+    var level = (ctx.difficulty || classifyDifficulty(t, ctx.history)).level;
+    if (level >= 4 && t.deadline != null) { score += 4; reasons.push({ factor: 'start_hard_work_early', points: 4 }); }
+    score = Math.min(100, score);
+    return { score: score, label: score >= 70 ? 'critical' : score >= 50 ? 'high' : score >= 30 ? 'medium' : 'low', reasons: reasons };
+  }
+
+  function explainPriority(p, lang) {
+    var en = lang === 'en';
+    var names = en
+      ? { priority: 'your priority', deadline: 'deadline', overdue: 'overdue', importance: 'important', blocks_others: 'other tasks wait for it', start_hard_work_early: 'difficult, start early' }
+      : { priority: 'prioritet', deadline: 'son tarix', overdue: 'gecikib', importance: 'vacib', blocks_others: 'başqa tapşırıqlar bunu gözləyir', start_hard_work_early: 'çətindir, tez başla' };
+    return p.reasons.map(function (r) {
+      var extra = r.factor === 'deadline' ? (en ? ' in ' + r.value + ' h' : ' ' + r.value + ' saat sonra') : r.factor === 'priority' ? ' (' + r.value + ')' : '';
+      return names[r.factor] + extra + ' +' + r.points;
+    }).join(', ');
+  }
+
+  /* Subtask templates: [English, Azerbaijani, share of the total time]. */
+  var DECOMPOSE_TEMPLATES = [
+    { test: /\b(presentation|slides|talk)\b|təqdimat|slayd/, steps: [['Research the topic', 'Mövzunu araşdır', 0.25], ['Select the main arguments', 'Əsas fikirləri seç', 0.1], ['Organize the structure', 'Strukturu qur', 0.1], ['Prepare the slides', 'Slaydları hazırla', 0.3], ['Review the visuals', 'Vizualları yoxla', 0.1], ['Rehearse the presentation', 'Təqdimatı məşq et', 0.15]] },
+    { test: /\b(exam|test|quiz|midterm)\b|imtahan/, steps: [['List the topics', 'Mövzuları siyahıla', 0.05], ['Study the material', 'Materialı öyrən', 0.5], ['Practice problems', 'Məsələlər həll et', 0.3], ['Review weak points', 'Zəif yerləri təkrarla', 0.15]] },
+    { test: /\b(essay|report|paper|thesis|article)\b|referat|hesabat|məqalə|esse/, steps: [['Collect sources', 'Mənbələri topla', 0.25], ['Write an outline', 'Plan qur', 0.1], ['Write the first draft', 'İlk qaralamanı yaz', 0.4], ['Revise and edit', 'Düzəliş et', 0.15], ['Final check and submit', 'Son yoxlama və təhvil', 0.1]] },
+    { test: /\b(research|investigate)\b|araşdır|tədqiq/, steps: [['Define the questions', 'Sualları müəyyənləşdir', 0.1], ['Find sources', 'Mənbələri tap', 0.25], ['Read and take notes', 'Oxu və qeyd et', 0.4], ['Summarize the findings', 'Nəticələri ümumiləşdir', 0.25]] },
+    { test: /\b(program|programming|code|coding|app|implement|develop)\b|proqram|kod/, steps: [['Understand the requirements', 'Tələbləri anla', 0.1], ['Design the solution', 'Həlli planla', 0.15], ['Implement', 'Kodu yaz', 0.45], ['Test and fix', 'Test et və düzəlt', 0.2], ['Clean up and submit', 'Səliqəyə sal və təhvil ver', 0.1]] },
+    { test: /\b(project|assignment|homework|coursework)\b|layihə|tapşırıq|ev işi/, steps: [['Read the requirements', 'Tələbləri oxu', 0.1], ['Plan the work', 'İşi planla', 0.1], ['Do the main work', 'Əsas işi gör', 0.55], ['Review', 'Yoxla', 0.15], ['Submit', 'Təhvil ver', 0.1]] }
+  ];
+
+  /**
+   * Splits a large task into ordered, dependent steps (each waits for the previous one). Trivial
+   * tasks (under 45 min) and tasks without a recognizable kind are not split unless opts.force.
+   * Returns proposals only: the caller shows them for editing before anything is saved.
+   */
+  function decompose(t, opts) {
+    opts = opts || {};
+    var lang = opts.lang || 'az';
+    var total = t.estimated_minutes > 0 ? t.estimated_minutes : estimateDuration(t, opts.history).minutes;
+    var s = textOf(t), tpl = null;
+    for (var i = 0; i < DECOMPOSE_TEMPLATES.length; i++) if (DECOMPOSE_TEMPLATES[i].test.test(s)) { tpl = DECOMPOSE_TEMPLATES[i]; break; }
+    if (!tpl && (opts.force || total >= 180)) tpl = { steps: [['Plan', 'Planla', 0.15], ['Do the work', 'İşi gör', 0.7], ['Review', 'Yoxla', 0.15]] };
+    if (!tpl) return { subtasks: [], reason: 'no_pattern', total_minutes: total };
+    if (total < 45 && !opts.force) return { subtasks: [], reason: 'too_small', total_minutes: total };
+    var steps = tpl.steps.map(function (st, k) {
+      return { title: lang === 'en' ? st[0] : st[1], estimated_minutes: Math.max(5, Math.round(total * st[2] / 5) * 5), order: k,
+        depends_on_order: k > 0 ? k - 1 : null, source: 'template' };
+    });
+    var diff = total - steps.reduce(function (a, x) { return a + x.estimated_minutes; }, 0);
+    if (diff) { var big = steps.reduce(function (a, x) { return x.estimated_minutes > a.estimated_minutes ? x : a; }, steps[0]); big.estimated_minutes = Math.max(5, big.estimated_minutes + diff); }
+    return { subtasks: steps, reason: 'template', total_minutes: total };
+  }
+
+  /** Everything the planner infers about one task, with provenance. */
+  function analyzeTask(t, ctx) {
+    ctx = ctx || {};
+    var nowMs = ctx.now instanceof Date ? ctx.now.getTime() : (ctx.now || Date.now());
+    var difficulty = classifyDifficulty(t, ctx.history);
+    var duration = estimateDuration(t, ctx.history, difficulty);
+    var priority = priorityScore(t, nowMs, { history: ctx.history, tasks: ctx.tasks, difficulty: difficulty });
+    var energy = t.energy || (difficulty.level >= 4 ? 'high' : difficulty.level <= 2 ? 'low' : 'medium');
+    return {
+      task_id: t.id, difficulty: difficulty, duration: duration, priority: priority,
+      priority_text: explainPriority(priority, ctx.lang || 'az'),
+      energy: energy, energy_source: t.energy ? 'explicit' : 'estimated',
+      deadline_source: t.deadline != null ? 'explicit' : 'unknown',
+      can_split: decompose(t, { lang: ctx.lang, history: ctx.history }).subtasks.length > 0
+    };
+  }
+
+  /** Stable order in which every task comes after its open prerequisites (cycles are left as they are). */
+  function orderByDependencies(sorted, taskById) {
+    var placed = {}, out = [], pending = sorted.slice(), guard = 0;
+    while (pending.length && guard++ < 10000) {
+      var progressed = false;
+      for (var i = 0; i < pending.length; i++) {
+        var t = pending[i];
+        var ready = (t.depends_on || []).every(function (d) {
+          var dt = taskById[d];
+          return !dt || !isOpenTask(dt) || placed[d] || !pending.some(function (p) { return p.id === d; });
+        });
+        if (ready) { out.push(t); placed[t.id] = true; pending.splice(i, 1); progressed = true; break; }
+      }
+      if (!progressed) { out = out.concat(pending); break; } // dependency cycle: keep the remaining order
+    }
+    return out;
+  }
+
+  /**
+   * Quality of a plan (schedule()/plan() result). Hard violations make it invalid:
+   * overlapping sessions, sessions outside working hours, after a deadline (unless allowed)
+   * or before a prerequisite ends. Soft signals: short breaks, overloaded days, unscheduled
+   * work, deadline risk and low-confidence estimates.
+   */
+  function evaluate(result, input) {
+    var prefs = Object.assign({}, DEFAULT_PREFS, result.prefs || input.prefs || {});
+    var nowMs = input.now instanceof Date ? input.now.getTime() : (input.now || Date.now());
+    var taskById = {}; (input.tasks || []).forEach(function (t) { taskById[t.id] = t; });
+    var allowLate = {}; (input.allowLate || []).forEach(function (id) { allowLate[id] = true; });
+    var blocks = (result.keep || []).filter(function (b) { return b.status !== 'done' && b.status !== 'skipped' && b.end_at > nowMs; })
+      .concat(result.add || []).sort(function (a, b) { return a.start_at - b.start_at; });
+    var occ = expandEvents(input.events, sod(nowMs) - DAY, addDays(sod(nowMs), prefs.horizonDays + 1), prefs).filter(function (o) { return !o.event.all_day; });
+    var q = { overlaps: 0, event_overlaps: 0, outside_hours: 0, after_deadline: 0, dependency_violations: 0, short_breaks: 0,
+      overloaded_days: [], unscheduled_minutes: 0, deadline_risks: 0, low_confidence: [] };
+    var ds = hm(prefs.dayStart), de = hm(prefs.dayEnd), lastEnd = {}, perDay = {};
+    for (var i = 0; i < blocks.length; i++) {
+      var b = blocks[i];
+      if (i > 0 && blocks[i - 1].end_at > b.start_at) q.overlaps++;
+      else if (i > 0 && b.start_at - blocks[i - 1].end_at < prefs.breakMinutes * MIN && sod(b.start_at) === sod(blocks[i - 1].end_at)) q.short_breaks++;
+      if (!b.locked && occ.some(function (o) { return overlaps({ start: b.start_at, end: b.end_at }, o); })) q.event_overlaps++;
+      var day = sod(b.start_at);
+      if (b.start_at < atTime(day, ds[0], ds[1]) || b.end_at > atTime(day, de[0], de[1])) q.outside_hours++;
+      var t = taskById[b.task_id];
+      if (t && t.deadline != null && t.deadline > nowMs && b.end_at > t.deadline && !allowLate[t.id]) q.after_deadline++;
+      perDay[day] = (perDay[day] || 0) + (b.end_at - b.start_at) / MIN;
+      lastEnd[b.task_id] = Math.max(lastEnd[b.task_id] || 0, b.end_at);
+    }
+    blocks.forEach(function (b) {
+      var t = taskById[b.task_id];
+      (t && t.depends_on || []).forEach(function (d) { if (lastEnd[d] && b.start_at < lastEnd[d]) q.dependency_violations++; });
+    });
+    var limit = prefs.maxFocusMinutesPerDay || 6 * 60;
+    Object.keys(perDay).sort().forEach(function (d) { if (perDay[d] > limit) q.overloaded_days.push({ day: +d, minutes: Math.round(perDay[d]) }); });
+    (result.unscheduled || []).forEach(function (u) { q.unscheduled_minutes += u.short_minutes || 0; });
+    (result.conflicts || []).forEach(function (c) { if (c.type === 'deadline_at_risk') { q.deadline_risks++; q.unscheduled_minutes += c.short_minutes || 0; } });
+    var analysis = result.analysis || {};
+    Object.keys(analysis).sort().forEach(function (id) { if (analysis[id].duration.confidence < 0.5) q.low_confidence.push(id); });
+    q.valid = q.overlaps === 0 && q.event_overlaps === 0 && q.outside_hours === 0 && q.after_deadline === 0 && q.dependency_violations === 0;
+    q.score = Math.max(0, 100 - 25 * (q.overlaps + q.event_overlaps + q.outside_hours + q.after_deadline + q.dependency_violations)
+      - 3 * q.short_breaks - 10 * q.overloaded_days.length - 10 * q.deadline_risks - Math.min(20, Math.round(q.unscheduled_minutes / 30)) - 2 * q.low_confidence.length);
+    return q;
+  }
+
+  /**
+   * Is there enough time? Compares the work still needed with the genuinely free working time
+   * (after events, buffers and the reserve), overall and before each deadline. Never pretends
+   * that more time exists than is available.
+   */
+  function capacityReport(tasks, events, nowMs, prefs) {
+    prefs = Object.assign({}, DEFAULT_PREFS, prefs || {});
+    var start = ceilTo(nowMs, prefs.granularityMinutes), end = addDays(sod(nowMs), prefs.horizonDays + 1);
+    var occ = expandEvents(events, sod(nowMs) - DAY, end, prefs).filter(function (o) { return !o.event.all_day; });
+    var buf = prefs.eventBufferMinutes * MIN;
+    var busy = occ.map(function (o) { return { start: o.start - buf, end: o.end + buf }; });
+    var free = freeIntervals(busy, start, end, prefs);
+    var keepShare = 1 - (prefs.reservePercent || 0) / 100;
+    function freeBefore(limit) {
+      return Math.floor(free.reduce(function (a, f) { return a + Math.max(0, Math.min(f.end, limit) - f.start); }, 0) / MIN * keepShare);
+    }
+    var open = (tasks || []).filter(isOpenTask);
+    var needAll = open.reduce(function (a, t) { return a + Math.max(0, (t.estimated_minutes || 0) - (t.done_minutes || 0)); }, 0);
+    var shortages = [], seen = 0;
+    open.filter(function (t) { return t.deadline != null && t.deadline > nowMs; }).sort(function (a, b) { return a.deadline - b.deadline; }).forEach(function (t) {
+      seen += Math.max(0, (t.estimated_minutes || 0) - (t.done_minutes || 0));
+      var avail = freeBefore(t.deadline);
+      if (seen > avail) shortages.push({ task_id: t.id, deadline: t.deadline, needed_minutes: seen, available_minutes: avail, short_minutes: seen - avail });
+    });
+    var today = freeBefore(addDays(sod(nowMs), 1));
+    return { needed_minutes: needAll, available_minutes: freeBefore(end), available_today_minutes: today,
+      short_minutes: Math.max(0, needAll - freeBefore(end)), shortages: shortages, unestimated: open.filter(function (t) { return !(t.estimated_minutes > 0); }).map(function (t) { return t.id; }) };
+  }
+
+  /** Defaults that plan() turns on: 15% flexible time, long break after 2 h of hard work, hard work in the morning. */
+  var PLAN_PREFS = { reservePercent: 15, maxDeepMinutesInRow: 120, longBreakMinutes: 20, peakStart: '09:00', peakEnd: '13:00', orderBy: 'score', maxFocusMinutesPerDay: 360 };
+
+  /**
+   * plan(input) -> schedule() result + { analysis, quality, capacity, estimated }.
+   * Like schedule() (same input) but every task is analyzed first: missing durations are filled
+   * with an ESTIMATE (listed in 'estimated', shown as approximate, never saved as the user's own
+   * estimate) unless input.useEstimates === false; tasks are ordered by the explainable score;
+   * demanding work gets energy-aware placement and long breaks; part of each day stays free.
+   */
+  function plan(input) {
+    var prefs = Object.assign({}, DEFAULT_PREFS, PLAN_PREFS, input.prefs || {});
+    var nowMs = input.now instanceof Date ? input.now.getTime() : (input.now || Date.now());
+    var lang = input.lang || 'az', analysis = {}, estimated = [];
+    var all = input.tasks || [];
+    var tasks = all.map(function (t) {
+      if (!isOpenTask(t)) return t;
+      var a = analyzeTask(t, { now: nowMs, history: input.history, tasks: all, lang: lang });
+      analysis[t.id] = a;
+      var copy = Object.assign({}, t, { _score: a.priority.score, _deep: a.energy === 'high' });
+      if (!(t.estimated_minutes > 0) && input.useEstimates !== false) { copy.estimated_minutes = a.duration.minutes; estimated.push(t.id); }
+      return copy;
+    });
+    var r = schedule(Object.assign({}, input, { tasks: tasks, prefs: prefs }));
+    r.analysis = analysis;
+    r.estimated = estimated;
+    r.capacity = capacityReport(tasks, input.events, nowMs, prefs);
+    r.quality = evaluate(r, Object.assign({}, input, { tasks: tasks, prefs: prefs }));
+    return r;
+  }
+
+  /**
+   * Adaptive replanning. change.type:
+   *   'overrun'  {block_id, actual_minutes}  a session took longer: recorded as done, its real time is busy, later work moves
+   *   'early'    {block_id, actual_minutes}  finished early: recorded, the freed time stays free (nothing else moves)
+   *   'missed'   {block_id}                  skipped: its time is re-planned
+   *   'urgent'   {task}                      a new urgent task is added and placed first
+   *   'deadline' {task_id, deadline}
+   *   'cancel_event' {event_id}              the user cancelled it (only that occurrence list is ignored here)
+   *   'unavailable' {start, end, label}      the user is busy then
+   *   'move_unfinished' {to: 'tomorrow'}     today's unfinished sessions move to tomorrow or later
+   * Completed sessions, pinned sessions and fixed events are never moved. Returns
+   * { plan, diff: {moved, added, dropped, unchanged}, summary, undo: {blocks}, history_entry }.
+   */
+  function replan(input, change) {
+    var en = (input.lang || 'az') === 'en';
+    var nowMs = input.now instanceof Date ? input.now.getTime() : (input.now || Date.now());
+    var blocks = (input.blocks || []).map(function (b) { return Object.assign({}, b); });
+    var tasks = (input.tasks || []).map(function (t) { return Object.assign({}, t); });
+    var events = (input.events || []).slice();
+    var next = Object.assign({}, input, { blocks: blocks, tasks: tasks, events: events, now: nowMs });
+    next.busy = (input.busy || []).slice();
+    next.boost = (input.boost || []).slice();
+    next.notBefore = Object.assign({}, input.notBefore || {});
+    next.release = (input.release || []).slice();
+    var byId = function (list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; };
+    var history = null;
+    var b = change.block_id ? byId(blocks, change.block_id) : null;
+    if ((change.type === 'overrun' || change.type === 'early') && b) {
+      var t = byId(tasks, b.task_id);
+      var planned = Math.round((b.end_at - b.start_at) / MIN);
+      var actualEnd = b.start_at + change.actual_minutes * MIN;
+      b.status = 'done'; b.end_at = actualEnd; b.locked = 1;
+      if (change.type === 'overrun') next.busy.push({ start: b.start_at, end: actualEnd, label: t ? t.title : '' });
+      if (t) history = { task_id: t.id, category: t.category, estimated_minutes: planned, actual_minutes: change.actual_minutes };
+    } else if (change.type === 'missed' && b) {
+      b.status = 'skipped';
+    } else if (change.type === 'urgent' && change.task) {
+      tasks.push(Object.assign({ status: 'todo', priority: 'urgent' }, change.task));
+      next.boost.push(change.task.id);
+    } else if (change.type === 'deadline') {
+      var td = byId(tasks, change.task_id); if (td) td.deadline = change.deadline;
+    } else if (change.type === 'cancel_event') {
+      next.events = events.filter(function (e) { return e.id !== change.event_id; });
+    } else if (change.type === 'unavailable') {
+      next.busy.push({ start: change.start, end: change.end, label: change.label });
+    } else if (change.type === 'move_unfinished') {
+      var tomorrow = addDays(sod(nowMs), 1), ds = hm((input.prefs && input.prefs.dayStart) || DEFAULT_PREFS.dayStart);
+      blocks.forEach(function (x) {
+        if (x.status === 'done' || x.status === 'skipped' || x.locked) return;
+        if (x.end_at > nowMs && sod(x.start_at) === sod(nowMs)) { next.release.push(x.id); next.notBefore[x.task_id] = atTime(tomorrow, ds[0], ds[1]); }
+      });
+    }
+    var before = blocks.filter(function (x) { return x.status !== 'done' && x.status !== 'skipped' && x.end_at > nowMs; });
+    var r = plan(next);
+    var removed = r.remove.map(function (id) { return byId(before, id) || byId(blocks, id); }).filter(Boolean);
+    var addedLeft = r.add.slice(), moved = [], dropped = [];
+    removed.forEach(function (old) {
+      var k = -1;
+      for (var i = 0; i < addedLeft.length; i++) if (addedLeft[i].task_id === old.task_id) { k = i; break; }
+      if (k >= 0) { moved.push({ task_id: old.task_id, block_id: old.id, from: { start_at: old.start_at, end_at: old.end_at }, to: { start_at: addedLeft[k].start_at, end_at: addedLeft[k].end_at } }); addedLeft.splice(k, 1); }
+      else dropped.push({ task_id: old.task_id, block_id: old.id, start_at: old.start_at, end_at: old.end_at });
+    });
+    var diff = { moved: moved, added: addedLeft, dropped: dropped, unchanged: r.keep.filter(function (x) { return x.status !== 'done' && x.status !== 'skipped' && x.end_at > nowMs; }).length };
+    var summary = en
+      ? (moved.length + ' session(s) moved, ' + addedLeft.length + ' added, ' + dropped.length + ' removed; ' + diff.unchanged + ' unchanged.')
+      : (moved.length + ' sessiya köçürüldü, ' + addedLeft.length + ' əlavə edildi, ' + dropped.length + ' silindi; ' + diff.unchanged + ' dəyişmədi.');
+    return { plan: r, diff: diff, summary: summary, undo: { blocks: input.blocks || [], tasks: input.tasks || [] }, history_entry: history, blocks: blocks, tasks: tasks };
+  }
+
+  /* Commands (not tasks) recognised in free text, so "Move the unfinished tasks to tomorrow" never becomes a task. */
+  var NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, bir: 1, iki: 2, 'üç': 3, 'dörd': 4, 'beş': 5, 'altı': 6, yeddi: 7, 'səkkiz': 8 };
+  function numberOf(w) { return /^\d+$/.test(w) ? parseInt(w, 10) : (NUMBER_WORDS[w] || null); }
+  function detectIntent(clause) {
+    var s = lower(clause);
+    if (/\b(move|shift|push|postpone|carry over)\b[^.]*\b(unfinished|remaining|incomplete|undone|rest|leftover)\b|(tamamlanmamış|bitməmiş|qalan)[^.]*(sabaha|keçir|köçür)/.test(s))
+      return { type: 'move_unfinished', to: /\b(tomorrow)\b|sabah/.test(s) ? 'tomorrow' : 'later' };
+    if (/\b(reorganize|reorganise|replan|re-plan|rearrange|reschedule)\b|\bcan(?:not|'t)\s+(?:finish|complete|do)\s+everything\b|yenidən (planla|təşkil|qur)|hamısını (çatdıra|bitirə|edə) bilmirəm/.test(s))
+      return { type: 'replan' };
+    if (/\b(divide|split|break)\b[^.]*\b(steps|parts|smaller|subtasks|pieces|down)\b|(addımlara|hissələrə|mərhələlərə) (böl|ayır)/.test(s))
+      return { type: 'decompose' };
+    var hours = s.match(/\b(?:only|just)\s+(\d+|one|two|three|four|five|six|seven|eight)\s+hours?\b|(?:cəmi|yalnız|ancaq)\s+(\d+|bir|iki|üç|dörd|beş|altı|yeddi|səkkiz)\s+saat/);
+    if (hours) {
+      var cnt = s.match(/\b(\d+|two|three|four|five|six)\s+(?:assignments|tasks|homeworks|projects)\b|(\d+|iki|üç|dörd|beş|altı)\s+(?:tapşırıq|ev işi|layihə)/);
+      return { type: 'capacity', minutes: numberOf(hours[1] || hours[2]) * 60, count: cnt ? numberOf(cnt[1] || cnt[2]) : null };
+    }
+    return null;
+  }
+
   var api = {
     DEFAULT_PREFS: DEFAULT_PREFS, parse: parse, schedule: schedule, expandEvents: expandEvents, freeIntervals: freeIntervals,
     dayAgenda: dayAgenda, weekOverview: weekOverview, startOfWeek: startOfWeek, upcomingDeadlines: upcomingDeadlines,
     overdueTasks: overdueTasks, completedTasks: completedTasks, byPriority: byPriority, deadlineReminders: deadlineReminders,
     blockReminder: blockReminder, eventReminder: eventReminder, nextDue: nextDue, categorize: categorize, priorityOf: priorityOf,
     findDuration: findDuration, findTime: findTime, findDate: findDate, splitClauses: splitClauses, fmtWhen: fmtWhen,
-    fmtMinutes: fmtMinutes, fmtClock: fmtClock, sod: sod, addDays: addDays, blockId: blockId, eventEnd: eventEnd, MIN: MIN, HOUR: HOUR, DAY: DAY
+    fmtMinutes: fmtMinutes, fmtClock: fmtClock, sod: sod, addDays: addDays, blockId: blockId, eventEnd: eventEnd, MIN: MIN, HOUR: HOUR, DAY: DAY,
+    // Task intelligence and the schedule engine (Phases 2-3)
+    PLAN_PREFS: PLAN_PREFS, classifyDifficulty: classifyDifficulty, learnedRatio: learnedRatio, estimateDuration: estimateDuration,
+    priorityScore: priorityScore, explainPriority: explainPriority, decompose: decompose, analyzeTask: analyzeTask,
+    evaluate: evaluate, capacityReport: capacityReport, plan: plan, replan: replan, detectIntent: detectIntent
   };
   // Always register the global (WebView / bundled builds) and export for CommonJS (tests).
   root.CahangirPlanner = api;

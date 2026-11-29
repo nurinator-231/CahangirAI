@@ -43,7 +43,11 @@ object Entities {
                 Col("user_id", Kind.TEXT, "default"), Col("title", Kind.TEXT), Col("description", Kind.TEXT),
                 Col("category", Kind.TEXT, "general"), Col("priority", Kind.TEXT, "medium"), Col("deadline", Kind.NULL_INT),
                 Col("estimated_minutes", Kind.NULL_INT), Col("status", Kind.TEXT, "todo"), Col("project_id", Kind.NULL_TEXT),
-                Col("completed_at", Kind.NULL_INT), Col("source", Kind.TEXT, "user")
+                Col("completed_at", Kind.NULL_INT), Col("source", Kind.TEXT, "user"),
+                // Task intelligence (backend schema v4). This app does not edit them and never pushes nulls for them.
+                Col("difficulty", Kind.NULL_INT), Col("energy", Kind.NULL_TEXT), Col("parent_id", Kind.NULL_TEXT),
+                Col("depends_on", Kind.JSON), Col("sort_order", Kind.NULL_INT), Col("actual_minutes", Kind.NULL_INT),
+                Col("estimate_source", Kind.NULL_TEXT), Col("parse_confidence", Kind.NULL_TEXT)
             )
         ),
         EntitySpec(
@@ -58,7 +62,7 @@ object Entities {
             "plan_blocks", "blk", listOf(
                 Col("user_id", Kind.TEXT, "default"), Col("task_id", Kind.TEXT), Col("start_at", Kind.INT, "0"),
                 Col("end_at", Kind.INT, "0"), Col("status", Kind.TEXT, "proposed"), Col("locked", Kind.INT, "0"),
-                Col("reason", Kind.TEXT)
+                Col("reason", Kind.TEXT), Col("actual_start", Kind.NULL_INT), Col("actual_end", Kind.NULL_INT)
             )
         ),
         EntitySpec(

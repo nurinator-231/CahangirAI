@@ -59,6 +59,9 @@ class SyncEngine(private val store: SyncStore, private val entities: List<String
                         r.remove("sync_status"); r.remove("fired_at"); r.remove("server_rev")
                         // Never clear ownership assigned elsewhere: the server keeps fields that are not sent.
                         if (r.has("notify_devices") && r.isNull("notify_devices")) r.remove("notify_devices")
+                        // Same for the task-intelligence fields (schema v4) this app never edits: a null must
+                        // not clear what Cahangir Launcher set (difficulty, dependencies, real durations...).
+                        for (k in LAUNCHER_ONLY_FIELDS) if (r.has(k) && r.isNull(k)) r.remove(k)
                         r.put("base_rev", if (rev > 0) rev else JSONObject.NULL)
                         pushed.add(Triple(e, r.getString("id"), r.optLong("updated_at")))
                         arr.put(r)
@@ -157,3 +160,9 @@ class SyncEngine(private val store: SyncStore, private val entities: List<String
         }
     }
 }
+
+/** Columns only Cahangir Launcher edits (backend schema v4); never pushed as null by this app. */
+internal val LAUNCHER_ONLY_FIELDS = listOf(
+    "difficulty", "energy", "parent_id", "depends_on", "sort_order", "actual_minutes", "estimate_source", "parse_confidence",
+    "actual_start", "actual_end",
+)
