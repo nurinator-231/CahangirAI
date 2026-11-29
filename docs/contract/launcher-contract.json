@@ -21,7 +21,7 @@
     {"id": "unpair", "method": "POST", "path": "/api/auth/unpair", "auth": "device", "request": [], "response": ["success", "device_id", "reminders_released"], "errors": {"401": "unknown", "403": "revoked"}},
     {"id": "health", "method": "GET", "path": "/api/health", "auth": "none", "request": [], "response": ["status", "version", "schema_version"], "errors": {}},
     {"id": "sync", "method": "POST", "path": "/api/sync", "auth": "device",
-     "request": ["device_id", "since_rev", "tasks", "reminders"],
+     "request": ["device_id", "since_rev", "tasks", "reminders", "events", "plan_blocks"],
      "response": ["success", "protocol", "server_rev", "server_timestamp", "has_more", "acks", "conflicts", "rejected", "delta"],
      "errors": {"401": "unknown", "403": "revoked", "413": "more than 5000 items: send in batches", "422": "invalid body"}},
     {"id": "devices", "method": "GET", "path": "/api/devices", "auth": "device", "request": [],
@@ -30,18 +30,23 @@
      "errors": {"429": "per-device AI limit (Retry-After)", "503": "detail.error=ai_unavailable: no free provider available"}}
   ],
   "entities": {
-    "tasks": ["id", "title", "description", "category", "priority", "deadline", "estimated_minutes", "status", "completed_at", "source", "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
+    "tasks": ["id", "title", "description", "category", "priority", "deadline", "estimated_minutes", "status", "completed_at", "source", "created_at", "updated_at", "deleted", "server_rev", "origin_device",
+              "difficulty", "energy", "parent_id", "depends_on", "sort_order", "actual_minutes", "estimate_source", "parse_confidence"],
+    "events": ["id", "title", "start_at", "end_at", "all_day", "location", "recurrence", "notes", "source", "confirmed", "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
+    "plan_blocks": ["id", "task_id", "start_at", "end_at", "status", "locked", "reason", "actual_start", "actual_end", "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
     "reminders": ["id", "text", "due", "snooze", "done", "repeat", "task_id", "kind", "notify_devices", "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
     "memories": ["id", "category", "fact_text", "source", "created_at", "updated_at", "deleted", "server_rev"]
   },
   "sync_semantics": {
-    "push": "Pending rows of tasks/reminders with base_rev = last server_rev seen (null for new rows). Fields not sent keep the server value.",
+    "push": "Pending rows of tasks/reminders/events/plan_blocks with base_rev = last server_rev seen (null for new rows). Fields not sent keep the server value.",
     "ack": "acks[entity][id] = new server revision. Process acks BEFORE applying the delta. Mark a row synced only if it was not edited locally while the request was in flight.",
     "conflicts": "winner=server: the server copy is included in delta and replaces the local row; winner=client: the push was applied. Both versions are kept on the server (GET /api/sync/conflicts).",
     "rejected": "Validation failures: the row stays pending locally and is reported to the user; it is not retried automatically until edited.",
     "delta": "Rows with server_rev > since_rev, ordered, at most SYNC_PAGE_LIMIT per response. Store server_rev as the next since_rev; repeat while has_more (push only on the first page).",
     "tombstones": "deleted=1 rows propagate deletions; they are never hard-deleted by the client before being acknowledged.",
-    "idempotency": "Sync pushes are idempotent (identical content = no-op). REST mutations accept Idempotency-Key."
+    "idempotency": "Sync pushes are idempotent (identical content = no-op). REST mutations accept Idempotency-Key.",
+    "new_entities": "A launcher version that starts syncing more entity types restarts from since_rev=0 once (pending local edits are kept), so rows created earlier arrive.",
+    "schema_4_fields": "tasks.difficulty..parse_confidence and plan_blocks.actual_start/actual_end exist from server schema 4; a schema-3 server ignores them (unknown keys are ignored), so min_server_schema stays 3."
   },
   "reminder_ownership": {
     "field": "reminders.notify_devices: JSON array of device ids, or null (not assigned).",
