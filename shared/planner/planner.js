@@ -89,6 +89,16 @@
     repeat = parseRepeat(repeat);
     if (!repeat || due == null) return null;
     var d = new Date(due), guard = 0;
+    if (repeat.type === 'yearly') {
+      // Same month/day/time every year in local time; 29 Feb falls on 28 Feb in other years (birthdays, anniversaries).
+      var o = new Date(due), k = 0, y;
+      do {
+        k++; y = o.getFullYear() + k;
+        var last = new Date(y, o.getMonth() + 1, 0).getDate();
+        d = new Date(y, o.getMonth(), Math.min(o.getDate(), last), o.getHours(), o.getMinutes(), o.getSeconds(), o.getMilliseconds());
+      } while (d.getTime() <= nowMs && k < 1000);
+      return d.getTime();
+    }
     do {
       if (repeat.type === 'daily') d.setDate(d.getDate() + 1);
       else if (repeat.type === 'weekly') d.setDate(d.getDate() + 7);
@@ -365,12 +375,26 @@
    * Never invents a deadline, time or duration: anything not stated is left null and
    * either asked about (questions) or reported (notes).
    */
+  // Birthdays and anniversaries: a yearly reminder at 00:00 local time on the day (not a task with a deadline).
+  var SPECIAL_DATE_RE = /\bbirthday\b|\bb-?day\b|\banniversary\b|\bad g[uü]n|\bild[oö]n[uü]m/; // also typed without Azerbaijani letters
+  var SPECIAL_JUNK_RE = /(?:,?\s*(?:please\s+)?(?:remind me\s+)?every year|,?\s*hər il(?:\s+xatırlat\S*)?|,?\s*xatırlat\S*)/g;
+  function specialTitle(clause, date, lang) {
+    var t = cleanTitle(clause, [date.text], lang).replace(SPECIAL_JUNK_RE, ' ');
+    var prev;
+    do { // trailing copula / prepositions left after removing the date ("is", "on", "-sidir", "-dır")
+      prev = t;
+      t = t.replace(/[\s,;:.-]+$/, '').replace(/\s+(?:is|on|at|in)$/i, '').replace(/\s*-?(?:s[iıuü])?d[iıuü]r$/i, '');
+    } while (t !== prev);
+    t = t.replace(/^\s*(?:remember that|note that|qeyd et ki)\s+/i, '').trim();
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+
   function parse(text, now, opts) {
     opts = opts || {};
     var nowMs = now instanceof Date ? now.getTime() : (now || Date.now());
     var lang = opts.lang || (/[əıöüşçğ]/i.test(text) ? 'az' : 'en');
     var clauses = splitClauses(text);
-    var tasks = [], events = [], questions = [], notes = [], intents = [];
+    var tasks = [], events = [], questions = [], notes = [], intents = [], reminders = [];
     var globalPriority = priorityOf(text);
     var last = null;
 
@@ -384,6 +408,16 @@
         return;
       }
       var date = findDate(clause, nowMs);
+      if (date && SPECIAL_DATE_RE.test(lower(clause))) {
+        var occ = atTime(date.day, 0, 0);
+        if (occ < sod(nowMs)) occ = nextDue(occ, { type: 'yearly' }, sod(nowMs) - 1);
+        var st = specialTitle(clause, date, lang);
+        if (st.length >= 2) {
+          var rem = { text: st, due: occ, repeat: { type: 'yearly' }, kind: /anniversary|ild[oö]n[uü]m/.test(lower(clause)) ? 'anniversary' : 'birthday', source_text: clause };
+          reminders.push(rem); last = null;
+          return;
+        }
+      }
       var time = findTime(clause);
       var vague = findVague(clause);
       var low = lower(clause);
@@ -447,7 +481,9 @@
           : '"' + e.title + '" nə qədər davam edir? (Boş vaxt hesablanarkən ' + DEFAULT_PREFS.defaultEventMinutes + ' dəq. götürüləcək.)' });
     });
     // 'intents' only when a command was found, so results for ordinary input stay exactly as before.
-    return { tasks: tasks, events: events, questions: questions, notes: notes, lang: lang, intents: intents.length ? intents : undefined };
+    var out = { tasks: tasks, events: events, questions: questions, notes: notes, lang: lang, intents: intents.length ? intents : undefined };
+    if (reminders.length) out.reminders = reminders; // only when present, so ordinary results stay exactly as before
+    return out;
   }
 
   /* ------------------------------------------------------------------ *
