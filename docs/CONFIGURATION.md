@@ -10,6 +10,12 @@ Loaded by systemd (`EnvironmentFile=`). Owned by root, mode 600. **Never commit 
 | `CAHANGIR_PORT` | `8000` | Port. |
 | `CAHANGIR_ADMIN_TOKEN` | generated into `data/admin_token.txt` | Pairing secret. Only used to pair/revoke devices. |
 | `CAHANGIR_CORS_ORIGINS` | *(empty = CORS off)* | Comma list of browser origins. Native apps don't need CORS. |
+| `CAHANGIR_PORTAL_ORIGINS` | *(empty)* | Pairing-portal origins allowed credentialed CORS on `/api/account`, `/api/portal`, `/api/pairing` only. |
+| `CAHANGIR_TRUSTED_PROXIES` | *(empty)* | Reverse-proxy addresses whose `X-Forwarded-For` is trusted. |
+| `CAHANGIR_PORTAL_COOKIE_SECURE` / `_SAMESITE` | `1` / `strict` | Owner session cookie. Never `0` in production. |
+| `CAHANGIR_SESSION_IDLE_MINUTES` / `_MAX_HOURS` | 30 / 12 | Portal session timeouts. |
+| `CAHANGIR_DEVICE_OWNER_SESSION_MINUTES` | 10 | Owner sign-in on a paired device (launcher approval). |
+| `CAHANGIR_PAIRING_TTL_S` / `_CLAIM_TTL_S` | 120 / 300 | QR pairing request lifetime / time to collect the credential after approval. |
 | `CAHANGIR_BACKUP_INTERVAL_HOURS` | `24` | Automatic backup interval (0 = off). |
 | `CAHANGIR_BACKUP_KEEP` | `14` | Automatic backups kept. |
 | `CAHANGIR_SYNC_PAGE_LIMIT` | `2000` | Max rows per sync response page. |

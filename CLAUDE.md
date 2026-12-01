@@ -3,7 +3,8 @@
 Backend (FastAPI + SQLite, `backend/`), old Android app (`app/`, WebView), Windows app (`desktop/`, Tauri),
 shared planner (`shared/planner/planner.js`, the single authoritative planning engine).
 
-Read first: `docs/ARCHITECTURE.md`, `docs/LAUNCHER_INTEGRATION.md` (Cahangir Launcher, contract v1, schema 3).
+Read first: `docs/ARCHITECTURE.md`, `docs/LAUNCHER_INTEGRATION.md` (Cahangir Launcher, contract v1, schema 3),
+`docs/PAIRING.md` (owner account, device registry, QR pairing, schema 5).
 
 Rules:
 - Never deploy to or change the live Debian server; never put secrets in the repo (keys live in `/etc/cahangir/cahangir.env`).
@@ -17,6 +18,10 @@ Rules:
 Tests: `cd backend && python -m pytest -q tests`; `TZ=Asia/Baku node --test shared/planner/*.test.js`;
 `./gradlew :app:testDebugUnitTest` (Gradle daemon needs JDK 25); live: `scripts/integration-test.sh`.
 
+- Owner/portal/pairing (schema v5): no public sign-up (owner via `python -m app.account`); owner errors are
+  `{"detail":{"error":...}}` + `X-Cahangir-Error`; device scopes are enforced (`require_scope`), NULL = legacy full access.
+  The portal is a separate repo (`cahangir-pairing-portal`); its e2e tests start this backend.
+
 Known gaps: the Windows app ignores reminder ownership; no Google/Gmail/Calendar/audio/STT endpoints exist.
 
 Status (2026-11-29):
@@ -26,5 +31,8 @@ Status (2026-11-29):
 - Production (Debian, `100.114.91.32:8000`) runs backend 4.1.0, **schema 3**. Schema v4 (task intelligence columns,
   `_apply_migration_v4`, additive) is merged but **not deployed**: deploy only with the user's OK, after a fresh backup and a
   migration rehearsal on a copy of the production DB (the restart needs the user's sudo).
+- **4.2.0 / schema v5 (branch `ccr-9cbf2cc8-u43000`, not merged, not deployed):** owner account (scrypt, TOTP,
+  recovery codes, CLI recovery), portal sessions (cookie + CSRF), device-bound owner sessions, QR pairing with device
+  keys, scopes, owner registry API, security events. Public HTTPS entry point is NOT configured (docs/PAIRING.md §5).
 - Planner (`shared/planner/planner.js`): task intelligence + adaptive replanning (plan/replan/evaluate/capacityReport);
   40 cross-engine fixtures; the launcher runs it on Rhino.

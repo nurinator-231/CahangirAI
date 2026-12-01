@@ -52,6 +52,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
 _create_limiter = SlidingLimiter(10, 600)        # new requests per client address
 _inspect_limiter = SlidingLimiter(20, 600)       # wrong secrets per client address
 _claim_limiter = SlidingLimiter(90, 60)          # claim polls per request
+_claim_ip_limiter = SlidingLimiter(300, 60)      # claim polls per client address (request ids are attacker-chosen)
 _key_limiter = SlidingLimiter(20, 600)           # key challenges per client address
 
 
@@ -247,9 +248,11 @@ def _install_device(conn, r: dict, token: str) -> None:
 @router.post("/requests/{request_id}/claim", response_model=ClaimResponse)
 def claim(request_id: str, req: ClaimRequest, request: Request):
     """Polled by the requesting device, signed with its key. Returns the device token exactly once."""
-    if _claim_limiter.blocked(request_id):
+    ip = _client_key(request)
+    if _claim_limiter.blocked(request_id) or _claim_ip_limiter.blocked(ip):
         raise rate_limited(5, "Poll less often.")
     _claim_limiter.hit(request_id)
+    _claim_ip_limiter.hit(ip)
     now = now_ms()
     with get_db() as conn:
         _expire_stale(conn)

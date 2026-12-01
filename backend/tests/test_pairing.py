@@ -537,3 +537,9 @@ def test_owner_provisioning_rules(client):
             acct.create_owner(conn, "second", PASSWORD)
     assert acct._main(["account", "status"]) == 0
     assert acct._main(["account", "bogus"]) == 2
+
+
+def test_claim_polling_is_limited_per_address_too(client):
+    codes = {client.post(f"/api/pairing/requests/pr_{i:016x}/claim", json={"timestamp": 1, "signature": "A" * 86}).status_code
+             for i in range(305)}
+    assert 429 in codes and codes <= {404, 429}
