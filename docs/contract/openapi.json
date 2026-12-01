@@ -1,6 +1,111 @@
 {
  "components": {
   "schemas": {
+   "AccountInfo": {
+    "properties": {
+     "display_name": {
+      "default": "",
+      "title": "Display Name",
+      "type": "string"
+     },
+     "mfa_enabled": {
+      "title": "Mfa Enabled",
+      "type": "boolean"
+     },
+     "username": {
+      "title": "Username",
+      "type": "string"
+     }
+    },
+    "required": [
+     "username",
+     "mfa_enabled"
+    ],
+    "title": "AccountInfo",
+    "type": "object"
+   },
+   "AccountStatus": {
+    "properties": {
+     "configured": {
+      "title": "Configured",
+      "type": "boolean"
+     },
+     "passkeys": {
+      "default": false,
+      "title": "Passkeys",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "configured"
+    ],
+    "title": "AccountStatus",
+    "type": "object"
+   },
+   "ApproveRequest": {
+    "properties": {
+     "device_name": {
+      "anyOf": [
+       {
+        "maxLength": 80,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Name"
+     },
+     "fingerprint": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The f= value from the QR code, if present",
+      "title": "Fingerprint"
+     },
+     "request_id": {
+      "maxLength": 40,
+      "minLength": 8,
+      "title": "Request Id",
+      "type": "string"
+     },
+     "scopes": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 8,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Subset of the requested scopes; default all requested",
+      "title": "Scopes"
+     },
+     "secret": {
+      "maxLength": 64,
+      "minLength": 16,
+      "title": "Secret",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request_id",
+     "secret"
+    ],
+    "title": "ApproveRequest",
+    "type": "object"
+   },
    "CapabilitiesResponse": {
     "description": "What this server can actually do, so clients never show features that do not exist.",
     "properties": {
@@ -36,6 +141,41 @@
      "features"
     ],
     "title": "CapabilitiesResponse",
+    "type": "object"
+   },
+   "ChallengeRef": {
+    "properties": {
+     "fingerprint": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The f= value from the QR code, if present",
+      "title": "Fingerprint"
+     },
+     "request_id": {
+      "maxLength": 40,
+      "minLength": 8,
+      "title": "Request Id",
+      "type": "string"
+     },
+     "secret": {
+      "maxLength": 64,
+      "minLength": 16,
+      "title": "Secret",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request_id",
+     "secret"
+    ],
+    "title": "ChallengeRef",
     "type": "object"
    },
    "ChatMessage": {
@@ -91,6 +231,143 @@
      "messages"
     ],
     "title": "ChatRequest",
+    "type": "object"
+   },
+   "ClaimRequest": {
+    "properties": {
+     "signature": {
+      "description": "Signature of the claim message, base64url",
+      "maxLength": 200,
+      "minLength": 40,
+      "title": "Signature",
+      "type": "string"
+     },
+     "timestamp": {
+      "description": "Client time in epoch ms; must increase with every call",
+      "title": "Timestamp",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "timestamp",
+     "signature"
+    ],
+    "title": "ClaimRequest",
+    "type": "object"
+   },
+   "ClaimResponse": {
+    "properties": {
+     "api_token": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Api Token"
+     },
+     "device_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Id"
+     },
+     "device_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Name"
+     },
+     "expires_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires At"
+     },
+     "scopes": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scopes"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "status"
+    ],
+    "title": "ClaimResponse",
+    "type": "object"
+   },
+   "CodeConfirm": {
+    "properties": {
+     "code": {
+      "maxLength": 40,
+      "minLength": 1,
+      "title": "Code",
+      "type": "string"
+     }
+    },
+    "required": [
+     "code"
+    ],
+    "title": "CodeConfirm",
+    "type": "object"
+   },
+   "DecisionResponse": {
+    "properties": {
+     "claim_expires_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Claim Expires At"
+     },
+     "request_id": {
+      "title": "Request Id",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request_id",
+     "status"
+    ],
+    "title": "DecisionResponse",
     "type": "object"
    },
    "DeviceItem": {
@@ -151,6 +428,52 @@
      "is_revoked"
     ],
     "title": "DeviceItem",
+    "type": "object"
+   },
+   "DeviceKey": {
+    "properties": {
+     "alg": {
+      "title": "Alg",
+      "type": "string"
+     },
+     "fingerprint": {
+      "title": "Fingerprint",
+      "type": "string"
+     },
+     "fingerprint_short": {
+      "title": "Fingerprint Short",
+      "type": "string"
+     }
+    },
+    "required": [
+     "alg",
+     "fingerprint",
+     "fingerprint_short"
+    ],
+    "title": "DeviceKey",
+    "type": "object"
+   },
+   "DeviceLoginResponse": {
+    "properties": {
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "owner_session": {
+      "title": "Owner Session",
+      "type": "string"
+     },
+     "session_id": {
+      "title": "Session Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "owner_session",
+     "session_id",
+     "expires_at"
+    ],
+    "title": "DeviceLoginResponse",
     "type": "object"
    },
    "DeviceRegisterRequest": {
@@ -254,6 +577,55 @@
      "device_id"
     ],
     "title": "DeviceRevokeRequest",
+    "type": "object"
+   },
+   "EventsResponse": {
+    "properties": {
+     "events": {
+      "items": {
+       "$ref": "#/components/schemas/SecurityEvent"
+      },
+      "title": "Events",
+      "type": "array"
+     },
+     "has_more": {
+      "title": "Has More",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "events",
+     "has_more"
+    ],
+    "title": "EventsResponse",
+    "type": "object"
+   },
+   "ExistingDevice": {
+    "properties": {
+     "device_id": {
+      "title": "Device Id",
+      "type": "string"
+     },
+     "device_name": {
+      "title": "Device Name",
+      "type": "string"
+     },
+     "revoked": {
+      "title": "Revoked",
+      "type": "boolean"
+     },
+     "same_key": {
+      "title": "Same Key",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "device_id",
+     "device_name",
+     "revoked",
+     "same_key"
+    ],
+    "title": "ExistingDevice",
     "type": "object"
    },
    "HTTPValidationError": {
@@ -419,6 +791,261 @@
     "title": "HealthResponse",
     "type": "object"
    },
+   "KeyChallengeRequest": {
+    "properties": {
+     "device_id": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Device Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "device_id"
+    ],
+    "title": "KeyChallengeRequest",
+    "type": "object"
+   },
+   "KeyChallengeResponse": {
+    "properties": {
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "nonce": {
+      "title": "Nonce",
+      "type": "string"
+     }
+    },
+    "required": [
+     "nonce",
+     "expires_at"
+    ],
+    "title": "KeyChallengeResponse",
+    "type": "object"
+   },
+   "KeyTokenRequest": {
+    "properties": {
+     "device_id": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Device Id",
+      "type": "string"
+     },
+     "nonce": {
+      "maxLength": 64,
+      "minLength": 16,
+      "title": "Nonce",
+      "type": "string"
+     },
+     "signature": {
+      "maxLength": 200,
+      "minLength": 40,
+      "title": "Signature",
+      "type": "string"
+     }
+    },
+    "required": [
+     "device_id",
+     "nonce",
+     "signature"
+    ],
+    "title": "KeyTokenRequest",
+    "type": "object"
+   },
+   "KeyTokenResponse": {
+    "properties": {
+     "api_token": {
+      "title": "Api Token",
+      "type": "string"
+     },
+     "device_id": {
+      "title": "Device Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "device_id",
+     "api_token"
+    ],
+    "title": "KeyTokenResponse",
+    "type": "object"
+   },
+   "LoginRequest": {
+    "properties": {
+     "otp": {
+      "anyOf": [
+       {
+        "maxLength": 12,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "6-digit authenticator code, when two-factor is on",
+      "title": "Otp"
+     },
+     "password": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Password",
+      "type": "string"
+     },
+     "recovery_code": {
+      "anyOf": [
+       {
+        "maxLength": 40,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Single-use recovery code instead of the authenticator code",
+      "title": "Recovery Code"
+     },
+     "username": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Username",
+      "type": "string"
+     }
+    },
+    "required": [
+     "username",
+     "password"
+    ],
+    "title": "LoginRequest",
+    "type": "object"
+   },
+   "LoginResponse": {
+    "properties": {
+     "account": {
+      "$ref": "#/components/schemas/AccountInfo"
+     },
+     "csrf_token": {
+      "title": "Csrf Token",
+      "type": "string"
+     },
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "idle_timeout_s": {
+      "title": "Idle Timeout S",
+      "type": "integer"
+     },
+     "recovery_code_used": {
+      "default": false,
+      "title": "Recovery Code Used",
+      "type": "boolean"
+     },
+     "recovery_codes_remaining": {
+      "title": "Recovery Codes Remaining",
+      "type": "integer"
+     },
+     "session_id": {
+      "title": "Session Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "account",
+     "csrf_token",
+     "session_id",
+     "expires_at",
+     "idle_timeout_s",
+     "recovery_codes_remaining"
+    ],
+    "title": "LoginResponse",
+    "type": "object"
+   },
+   "Overview": {
+    "properties": {
+     "devices_online": {
+      "title": "Devices Online",
+      "type": "integer"
+     },
+     "devices_restricted": {
+      "title": "Devices Restricted",
+      "type": "integer"
+     },
+     "devices_revoked": {
+      "title": "Devices Revoked",
+      "type": "integer"
+     },
+     "devices_total": {
+      "title": "Devices Total",
+      "type": "integer"
+     },
+     "devices_trusted": {
+      "title": "Devices Trusted",
+      "type": "integer"
+     },
+     "generated_at": {
+      "title": "Generated At",
+      "type": "integer"
+     },
+     "last_login_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Login At"
+     },
+     "mfa_enabled": {
+      "title": "Mfa Enabled",
+      "type": "boolean"
+     },
+     "online_window_s": {
+      "title": "Online Window S",
+      "type": "integer"
+     },
+     "pending_requests": {
+      "title": "Pending Requests",
+      "type": "integer"
+     },
+     "recently_active": {
+      "items": {
+       "$ref": "#/components/schemas/RegistryDevice"
+      },
+      "title": "Recently Active",
+      "type": "array"
+     },
+     "recently_revoked": {
+      "items": {
+       "$ref": "#/components/schemas/RegistryDevice"
+      },
+      "title": "Recently Revoked",
+      "type": "array"
+     },
+     "recovery_codes_remaining": {
+      "title": "Recovery Codes Remaining",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "generated_at",
+     "online_window_s",
+     "devices_total",
+     "devices_trusted",
+     "devices_restricted",
+     "devices_revoked",
+     "devices_online",
+     "pending_requests",
+     "recently_active",
+     "recently_revoked",
+     "mfa_enabled",
+     "recovery_codes_remaining"
+    ],
+    "title": "Overview",
+    "type": "object"
+   },
    "P2pInfo": {
     "properties": {
      "app_version": {
@@ -466,6 +1093,284 @@
     "title": "PairingCodeResponse",
     "type": "object"
    },
+   "PairingCreate": {
+    "properties": {
+     "app_id": {
+      "description": "e.g. cahangir-copilot, com.cahangir.launcher",
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "App Id",
+      "type": "string"
+     },
+     "app_version": {
+      "default": "",
+      "maxLength": 40,
+      "title": "App Version",
+      "type": "string"
+     },
+     "device_id": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Device Id",
+      "type": "string"
+     },
+     "device_name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Device Name",
+      "type": "string"
+     },
+     "device_type": {
+      "default": "other",
+      "maxLength": 20,
+      "title": "Device Type",
+      "type": "string"
+     },
+     "platform": {
+      "default": "",
+      "maxLength": 40,
+      "title": "Platform",
+      "type": "string"
+     },
+     "public_key": {
+      "description": "Base64 SubjectPublicKeyInfo (Ed25519 or ECDSA P-256)",
+      "maxLength": 200,
+      "minLength": 40,
+      "title": "Public Key",
+      "type": "string"
+     },
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "Scopes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "device_id",
+     "device_name",
+     "app_id",
+     "public_key"
+    ],
+    "title": "PairingCreate",
+    "type": "object"
+   },
+   "PairingCreated": {
+    "properties": {
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "fingerprint": {
+      "title": "Fingerprint",
+      "type": "string"
+     },
+     "fingerprint_short": {
+      "title": "Fingerprint Short",
+      "type": "string"
+     },
+     "poll_interval_s": {
+      "title": "Poll Interval S",
+      "type": "integer"
+     },
+     "qr_payload": {
+      "title": "Qr Payload",
+      "type": "string"
+     },
+     "request_id": {
+      "title": "Request Id",
+      "type": "string"
+     },
+     "secret": {
+      "title": "Secret",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request_id",
+     "secret",
+     "qr_payload",
+     "expires_at",
+     "poll_interval_s",
+     "fingerprint",
+     "fingerprint_short"
+    ],
+    "title": "PairingCreated",
+    "type": "object"
+   },
+   "PairingDetails": {
+    "properties": {
+     "app_id": {
+      "title": "App Id",
+      "type": "string"
+     },
+     "app_version": {
+      "title": "App Version",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "integer"
+     },
+     "device_id": {
+      "title": "Device Id",
+      "type": "string"
+     },
+     "device_name": {
+      "title": "Device Name",
+      "type": "string"
+     },
+     "device_type": {
+      "title": "Device Type",
+      "type": "string"
+     },
+     "existing_device": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ExistingDevice"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "fingerprint": {
+      "title": "Fingerprint",
+      "type": "string"
+     },
+     "fingerprint_short": {
+      "title": "Fingerprint Short",
+      "type": "string"
+     },
+     "key_alg": {
+      "title": "Key Alg",
+      "type": "string"
+     },
+     "platform": {
+      "title": "Platform",
+      "type": "string"
+     },
+     "request_id": {
+      "title": "Request Id",
+      "type": "string"
+     },
+     "requested_scopes": {
+      "items": {
+       "$ref": "#/components/schemas/ScopeItem"
+      },
+      "title": "Requested Scopes",
+      "type": "array"
+     },
+     "requester_ip": {
+      "title": "Requester Ip",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request_id",
+     "status",
+     "device_id",
+     "device_name",
+     "device_type",
+     "app_id",
+     "app_version",
+     "platform",
+     "key_alg",
+     "fingerprint",
+     "fingerprint_short",
+     "requested_scopes",
+     "created_at",
+     "expires_at",
+     "requester_ip"
+    ],
+    "title": "PairingDetails",
+    "type": "object"
+   },
+   "PairingRequestItem": {
+    "properties": {
+     "app_id": {
+      "title": "App Id",
+      "type": "string"
+     },
+     "consumed_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Consumed At"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "integer"
+     },
+     "decided_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decided At"
+     },
+     "device_id": {
+      "title": "Device Id",
+      "type": "string"
+     },
+     "device_name": {
+      "title": "Device Name",
+      "type": "string"
+     },
+     "device_type": {
+      "title": "Device Type",
+      "type": "string"
+     },
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "fingerprint_short": {
+      "title": "Fingerprint Short",
+      "type": "string"
+     },
+     "request_id": {
+      "title": "Request Id",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request_id",
+     "status",
+     "device_id",
+     "device_name",
+     "device_type",
+     "app_id",
+     "created_at",
+     "expires_at",
+     "fingerprint_short"
+    ],
+    "title": "PairingRequestItem",
+    "type": "object"
+   },
    "ParseRequest": {
     "properties": {
      "now_local": {
@@ -497,6 +1402,430 @@
      "now_local"
     ],
     "title": "ParseRequest",
+    "type": "object"
+   },
+   "PasswordChange": {
+    "properties": {
+     "current_password": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Current Password",
+      "type": "string"
+     },
+     "new_password": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "New Password",
+      "type": "string"
+     }
+    },
+    "required": [
+     "current_password",
+     "new_password"
+    ],
+    "title": "PasswordChange",
+    "type": "object"
+   },
+   "PasswordConfirm": {
+    "properties": {
+     "password": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Password",
+      "type": "string"
+     }
+    },
+    "required": [
+     "password"
+    ],
+    "title": "PasswordConfirm",
+    "type": "object"
+   },
+   "RecoveryCodesResponse": {
+    "properties": {
+     "recovery_codes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Recovery Codes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "recovery_codes"
+    ],
+    "title": "RecoveryCodesResponse",
+    "type": "object"
+   },
+   "RegistryDevice": {
+    "properties": {
+     "app_id": {
+      "title": "App Id",
+      "type": "string"
+     },
+     "app_version": {
+      "title": "App Version",
+      "type": "string"
+     },
+     "connectivity": {
+      "title": "Connectivity",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "integer"
+     },
+     "device_id": {
+      "title": "Device Id",
+      "type": "string"
+     },
+     "device_name": {
+      "title": "Device Name",
+      "type": "string"
+     },
+     "device_type": {
+      "title": "Device Type",
+      "type": "string"
+     },
+     "key": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DeviceKey"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "last_seen_at": {
+      "title": "Last Seen At",
+      "type": "integer"
+     },
+     "last_sync_at": {
+      "title": "Last Sync At",
+      "type": "integer"
+     },
+     "p2p_hosts": {
+      "items": {
+       "type": "string"
+      },
+      "title": "P2P Hosts",
+      "type": "array"
+     },
+     "paired_via": {
+      "title": "Paired Via",
+      "type": "string"
+     },
+     "platform": {
+      "title": "Platform",
+      "type": "string"
+     },
+     "revoked_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revoked At"
+     },
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Scopes",
+      "type": "array"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "device_id",
+     "device_name",
+     "device_type",
+     "app_id",
+     "platform",
+     "app_version",
+     "created_at",
+     "last_seen_at",
+     "last_sync_at",
+     "status",
+     "connectivity",
+     "scopes",
+     "paired_via"
+    ],
+    "title": "RegistryDevice",
+    "type": "object"
+   },
+   "RenameRequest": {
+    "properties": {
+     "device_name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Device Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "device_name"
+    ],
+    "title": "RenameRequest",
+    "type": "object"
+   },
+   "RevokeRequest": {
+    "properties": {
+     "confirm_device_id": {
+      "description": "Must repeat the device id (explicit confirmation)",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Confirm Device Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "confirm_device_id"
+    ],
+    "title": "RevokeRequest",
+    "type": "object"
+   },
+   "ScopeItem": {
+    "properties": {
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "scope": {
+      "title": "Scope",
+      "type": "string"
+     }
+    },
+    "required": [
+     "scope",
+     "description"
+    ],
+    "title": "ScopeItem",
+    "type": "object"
+   },
+   "ScopesRequest": {
+    "properties": {
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 8,
+      "title": "Scopes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "scopes"
+    ],
+    "title": "ScopesRequest",
+    "type": "object"
+   },
+   "SecurityEvent": {
+    "properties": {
+     "actor": {
+      "title": "Actor",
+      "type": "string"
+     },
+     "at": {
+      "title": "At",
+      "type": "integer"
+     },
+     "detail": {
+      "title": "Detail",
+      "type": "string"
+     },
+     "device_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Id"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "ip": {
+      "title": "Ip",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "at",
+     "kind",
+     "actor",
+     "ip",
+     "detail"
+    ],
+    "title": "SecurityEvent",
+    "type": "object"
+   },
+   "SecurityInfo": {
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "integer"
+     },
+     "last_login_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Login At"
+     },
+     "mfa_enabled": {
+      "title": "Mfa Enabled",
+      "type": "boolean"
+     },
+     "mfa_enabled_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mfa Enabled At"
+     },
+     "passkeys_supported": {
+      "default": false,
+      "title": "Passkeys Supported",
+      "type": "boolean"
+     },
+     "password_changed_at": {
+      "title": "Password Changed At",
+      "type": "integer"
+     },
+     "recovery_codes_remaining": {
+      "title": "Recovery Codes Remaining",
+      "type": "integer"
+     },
+     "username": {
+      "title": "Username",
+      "type": "string"
+     }
+    },
+    "required": [
+     "username",
+     "created_at",
+     "password_changed_at",
+     "mfa_enabled",
+     "recovery_codes_remaining"
+    ],
+    "title": "SecurityInfo",
+    "type": "object"
+   },
+   "SessionItem": {
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "integer"
+     },
+     "current": {
+      "title": "Current",
+      "type": "boolean"
+     },
+     "device_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Id"
+     },
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "ip": {
+      "title": "Ip",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "last_used_at": {
+      "title": "Last Used At",
+      "type": "integer"
+     },
+     "mfa": {
+      "title": "Mfa",
+      "type": "boolean"
+     },
+     "session_id": {
+      "title": "Session Id",
+      "type": "string"
+     },
+     "user_agent": {
+      "title": "User Agent",
+      "type": "string"
+     }
+    },
+    "required": [
+     "session_id",
+     "kind",
+     "created_at",
+     "last_used_at",
+     "expires_at",
+     "ip",
+     "user_agent",
+     "mfa",
+     "current"
+    ],
+    "title": "SessionItem",
+    "type": "object"
+   },
+   "StepUp": {
+    "properties": {
+     "code": {
+      "anyOf": [
+       {
+        "maxLength": 40,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Authenticator code or a recovery code",
+      "title": "Code"
+     },
+     "password": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Password",
+      "type": "string"
+     }
+    },
+    "required": [
+     "password"
+    ],
+    "title": "StepUp",
     "type": "object"
    },
    "SyncPushRequest": {
@@ -615,6 +1944,24 @@
     "title": "TokenRotateResponse",
     "type": "object"
    },
+   "TotpSetupResponse": {
+    "properties": {
+     "otpauth_uri": {
+      "title": "Otpauth Uri",
+      "type": "string"
+     },
+     "secret": {
+      "title": "Secret",
+      "type": "string"
+     }
+    },
+    "required": [
+     "secret",
+     "otpauth_uri"
+    ],
+    "title": "TotpSetupResponse",
+    "type": "object"
+   },
    "ValidationError": {
     "properties": {
      "ctx": {
@@ -683,7 +2030,7 @@
  "info": {
   "description": "Central memory, planner data, synchronization and free-tier AI routing for Cahangir.",
   "title": "Cahangir Central Memory & Sync API",
-  "version": "4.1.0"
+  "version": "4.2.0"
  },
  "openapi": "3.1.0",
  "paths": {
@@ -703,6 +2050,1110 @@
     "summary": "Root",
     "tags": [
      "Root"
+    ]
+   }
+  },
+  "/api/account/device-login": {
+   "post": {
+    "description": "A paired native client (e.g. the launcher) signs the owner in to approve a device. The returned\n`owner_session` works only with this device's bearer token, expires after a few minutes and must be\nkept in memory only. Send it as `X-Owner-Session`.",
+    "operationId": "device_login_api_account_device_login_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LoginRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeviceLoginResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Device Login",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/events": {
+   "get": {
+    "operationId": "events_api_account_events_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EventsResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Events",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/login": {
+   "post": {
+    "description": "Browser sign-in. Sets the HttpOnly session cookie; a new session id is issued on every sign-in\n(no session fixation). Errors: 401 invalid_credentials | mfa_required | mfa_invalid, 429 rate_limited.",
+    "operationId": "login_api_account_login_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LoginRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LoginResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Login",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/logout": {
+   "post": {
+    "operationId": "logout_api_account_logout_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Logout",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/mfa/totp/confirm": {
+   "post": {
+    "description": "Turns TOTP on once the authenticator shows a valid code. Returns ten recovery codes, shown once.",
+    "operationId": "totp_confirm_api_account_mfa_totp_confirm_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CodeConfirm"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RecoveryCodesResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Totp Confirm",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/mfa/totp/disable": {
+   "post": {
+    "operationId": "totp_disable_api_account_mfa_totp_disable_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StepUp"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Totp Disable",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/mfa/totp/setup": {
+   "post": {
+    "description": "Starts TOTP enrolment: a new secret that becomes active only after /confirm with a valid code.",
+    "operationId": "totp_setup_api_account_mfa_totp_setup_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasswordConfirm"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TotpSetupResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Totp Setup",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/password": {
+   "post": {
+    "description": "Changes the password. Every other session is signed out; this one stays.",
+    "operationId": "change_password_api_account_password_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasswordChange"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Change Password",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/recovery-codes": {
+   "post": {
+    "description": "Replaces all recovery codes (the old ones stop working). Needs the password and a current code.",
+    "operationId": "regenerate_recovery_codes_api_account_recovery_codes_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StepUp"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RecoveryCodesResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Regenerate Recovery Codes",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/security": {
+   "get": {
+    "operationId": "security_api_account_security_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SecurityInfo"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Security",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/session": {
+   "get": {
+    "description": "The signed-in account and this session's CSRF token (the portal calls this after a reload).",
+    "operationId": "current_session_api_account_session_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LoginResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Current Session",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/sessions": {
+   "get": {
+    "operationId": "list_sessions_api_account_sessions_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/SessionItem"
+         },
+         "title": "Response List Sessions Api Account Sessions Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Sessions",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/sessions/{session_id}/revoke": {
+   "post": {
+    "operationId": "revoke_session_api_account_sessions__session_id__revoke_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "session_id",
+      "required": true,
+      "schema": {
+       "title": "Session Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Revoke Session",
+    "tags": [
+     "Owner account"
+    ]
+   }
+  },
+  "/api/account/status": {
+   "get": {
+    "description": "Whether an owner account exists on this server (so the portal can explain how to create one).",
+    "operationId": "status_api_account_status_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AccountStatus"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Status",
+    "tags": [
+     "Owner account"
     ]
    }
   },
@@ -935,6 +3386,90 @@
      }
     },
     "summary": "List Devices Admin",
+    "tags": [
+     "Authentication & Devices"
+    ]
+   }
+  },
+  "/api/auth/key-challenge": {
+   "post": {
+    "description": "A single-use nonce (60 s) for a device that was paired with a key and lost its token.",
+    "operationId": "key_challenge_api_auth_key_challenge_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KeyChallengeRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KeyChallengeResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Key Challenge",
+    "tags": [
+     "Authentication & Devices"
+    ]
+   }
+  },
+  "/api/auth/key-token": {
+   "post": {
+    "description": "Issues a new device token to the holder of the device's private key. The previous token stops\nworking. 403 if the device was revoked (the owner must approve it again).",
+    "operationId": "key_token_api_auth_key_token_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KeyTokenRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/KeyTokenResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Key Token",
     "tags": [
      "Authentication & Devices"
     ]
@@ -2920,6 +5455,376 @@
     ]
    }
   },
+  "/api/pairing/approve": {
+   "post": {
+    "description": "Explicit owner approval. Exactly one of any number of concurrent approvals/rejections succeeds.",
+    "operationId": "approve_api_pairing_approve_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ApproveRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DecisionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Approve",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
+  "/api/pairing/inspect": {
+   "post": {
+    "description": "What the scanned QR code asks for. Changes nothing (except counting wrong secrets).",
+    "operationId": "inspect_api_pairing_inspect_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChallengeRef"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairingDetails"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Inspect",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
+  "/api/pairing/reject": {
+   "post": {
+    "operationId": "reject_api_pairing_reject_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChallengeRef"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DecisionResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Reject",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
+  "/api/pairing/requests": {
+   "post": {
+    "description": "Called by the device that wants to be paired (no credential). Rate limited per address.",
+    "operationId": "create_request_api_pairing_requests_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PairingCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairingCreated"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Request",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
+  "/api/pairing/requests/{request_id}/claim": {
+   "post": {
+    "description": "Polled by the requesting device, signed with its key. Returns the device token exactly once.",
+    "operationId": "claim_api_pairing_requests__request_id__claim_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "request_id",
+      "required": true,
+      "schema": {
+       "title": "Request Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClaimRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClaimResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Claim",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
   "/api/plan-blocks": {
    "get": {
     "operationId": "list_items_api_plan_blocks_get",
@@ -3366,6 +6271,749 @@
     "summary": "Update Item",
     "tags": [
      "Planner: Scheduled blocks"
+    ]
+   }
+  },
+  "/api/portal/devices": {
+   "get": {
+    "operationId": "devices_api_portal_devices_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "include_revoked",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Include Revoked",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RegistryDevice"
+         },
+         "title": "Response Devices Api Portal Devices Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Devices",
+    "tags": [
+     "Owner portal"
+    ]
+   }
+  },
+  "/api/portal/devices/{device_id}": {
+   "get": {
+    "operationId": "device_api_portal_devices__device_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device_id",
+      "required": true,
+      "schema": {
+       "title": "Device Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegistryDevice"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Device",
+    "tags": [
+     "Owner portal"
+    ]
+   },
+   "patch": {
+    "operationId": "rename_api_portal_devices__device_id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device_id",
+      "required": true,
+      "schema": {
+       "title": "Device Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RenameRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegistryDevice"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Rename",
+    "tags": [
+     "Owner portal"
+    ]
+   }
+  },
+  "/api/portal/devices/{device_id}/revoke": {
+   "post": {
+    "description": "Revokes the device: its token and key stop working at once, the P2P mesh key rotates and its\nreminders are released. Re-adding it needs a new, approved pairing.",
+    "operationId": "revoke_api_portal_devices__device_id__revoke_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device_id",
+      "required": true,
+      "schema": {
+       "title": "Device Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RevokeRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegistryDevice"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Revoke",
+    "tags": [
+     "Owner portal"
+    ]
+   }
+  },
+  "/api/portal/devices/{device_id}/scopes": {
+   "post": {
+    "description": "Restricts (or restores) what a device may do. Enforced on every request of that device.",
+    "operationId": "set_scopes_api_portal_devices__device_id__scopes_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device_id",
+      "required": true,
+      "schema": {
+       "title": "Device Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ScopesRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RegistryDevice"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Set Scopes",
+    "tags": [
+     "Owner portal"
+    ]
+   }
+  },
+  "/api/portal/overview": {
+   "get": {
+    "operationId": "overview_api_portal_overview_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Overview"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Overview",
+    "tags": [
+     "Owner portal"
+    ]
+   }
+  },
+  "/api/portal/pairing-requests": {
+   "get": {
+    "description": "Recent pairing requests (no secrets). A pending one can only be approved by scanning its QR code.",
+    "operationId": "pairing_requests_api_portal_pairing_requests_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 20,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/PairingRequestItem"
+         },
+         "title": "Response Pairing Requests Api Portal Pairing Requests Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Pairing Requests",
+    "tags": [
+     "Owner portal"
+    ]
+   }
+  },
+  "/api/portal/scopes": {
+   "get": {
+    "operationId": "scopes_api_portal_scopes_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Scopes",
+    "tags": [
+     "Owner portal"
     ]
    }
   },

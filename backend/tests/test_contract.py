@@ -103,3 +103,62 @@ def test_launcher_flow_end_to_end(client):
     _check("rotate_token", rot)
     h = {"Authorization": "Bearer " + rot["api_token"]}
     _check("unpair", client.post("/api/auth/unpair", headers=h).json())
+
+
+def parse_pairing_payload(text):
+    """Reference parser for the QR payload rules in the contract (the portal and the launcher implement
+    the same rules and test them against the same examples)."""
+    import re
+    from urllib.parse import parse_qsl, urlsplit
+
+    if not isinstance(text, str) or not text.startswith("cahangir://pair?"):
+        return None
+    q = dict(parse_qsl(urlsplit(text).query, keep_blank_values=True))
+    r, s, f = q.get("r", ""), q.get("s", ""), q.get("f")
+    if q.get("v") != "1" or not re.fullmatch(r"pr_[0-9a-f]{16}", r) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", s):
+        return None
+    if f is not None and not re.fullmatch(r"[0-9a-f]{16}", f):
+        return None
+    return {"request_id": r, "secret": s, "fingerprint": f}
+
+
+def test_pairing_payload_examples_and_server_output():
+    spec = CONTRACT["pairing_payload"]
+    for good in spec["valid"]:
+        assert parse_pairing_payload(good), good
+    for bad in spec["invalid"]:
+        assert parse_pairing_payload(bad) is None, bad
+    from app.routers.pairing_router import payload_for
+    import secrets
+    assert parse_pairing_payload(payload_for("pr_" + secrets.token_hex(8), secrets.token_urlsafe(16), secrets.token_hex(32)))
+
+
+def test_launcher_approval_flow_end_to_end(client, make_device):
+    """The launcher approving a QR pairing request, checked against the contract's response fields."""
+    import base64
+    import time
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    from app import account as acct
+    from app.database import get_db
+
+    pw = "contract test passphrase"
+    with get_db() as conn:
+        for t in ("accounts", "account_sessions", "recovery_codes"):
+            conn.execute(f"DELETE FROM {t};")
+        acct.create_owner(conn, "owner", pw)
+    _, phone = make_device("contract_launcher")
+    r = client.post("/api/account/device-login", headers=phone, json={"username": "owner", "password": pw})
+    _check("owner_login", r.json())
+    h = {**phone, "X-Owner-Session": r.json()["owner_session"]}
+    key = ed25519.Ed25519PrivateKey.generate()
+    spki = base64.urlsafe_b64encode(key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)).rstrip(b"=").decode()
+    created = client.post("/api/pairing/requests", json={"device_id": f"contract_pc_{time.time_ns()}", "device_name": "PC", "device_type": "desktop",
+                                                         "app_id": "cahangir-copilot", "public_key": spki, "scopes": ["devices.read"]}).json()
+    ref = parse_pairing_payload(created["qr_payload"])
+    _check("pairing_inspect", client.post("/api/pairing/inspect", headers=h, json=ref).json())
+    _check("pairing_approve", client.post("/api/pairing/approve", headers=h, json=ref).json())
+    created2 = client.post("/api/pairing/requests", json={"device_id": f"contract_pc2_{time.time_ns()}", "device_name": "PC2", "app_id": "x", "public_key": spki}).json()
+    _check("pairing_reject", client.post("/api/pairing/reject", headers=h, json=parse_pairing_payload(created2["qr_payload"])).json())

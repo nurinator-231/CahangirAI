@@ -3,12 +3,14 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.auth import verify_device_token
+from app.auth import SCOPE_SYNC, require_scope
 from app.database import current_rev, get_db, now_ms
 from app.entities import ENTITIES, ValidationError
 from app.models import SyncPushRequest
 from app.routers.auth_router import record_device_sync
 from app.sync_engine import apply_push_item, delta_since_rev, delta_since_time
+
+_scoped = require_scope(SCOPE_SYNC)
 
 router = APIRouter(prefix="/api/sync", tags=["Synchronization Engine"])
 
@@ -18,7 +20,7 @@ MAX_PUSH_ITEMS = 5000
 
 
 @router.post("")
-def bidirectional_sync(req: SyncPushRequest, device_id: str = Depends(verify_device_token)):
+def bidirectional_sync(req: SyncPushRequest, device_id: str = Depends(_scoped)):
     """Push local changes and pull remote changes in one atomic transaction.
 
     v2 clients send `since_rev` (server revision cursor) and `base_rev` per item and
@@ -104,7 +106,7 @@ def bidirectional_sync(req: SyncPushRequest, device_id: str = Depends(verify_dev
 def pull_changes(
     since: int = Query(0, description="v1: epoch ms cursor"),
     since_rev: Optional[int] = Query(None, description="v2: server revision cursor"),
-    device_id: str = Depends(verify_device_token),
+    device_id: str = Depends(_scoped),
 ):
     server_now = now_ms()
     with get_db() as conn:
@@ -119,7 +121,7 @@ def pull_changes(
 
 
 @router.get("/conflicts")
-def list_conflicts(include_resolved: bool = False, limit: int = Query(100, ge=1, le=1000), device_id: str = Depends(verify_device_token)):
+def list_conflicts(include_resolved: bool = False, limit: int = Query(100, ge=1, le=1000), device_id: str = Depends(_scoped)):
     """Concurrent edits detected during sync, with both versions preserved."""
     q = "SELECT * FROM sync_conflicts"
     if not include_resolved:
@@ -137,7 +139,7 @@ def list_conflicts(include_resolved: bool = False, limit: int = Query(100, ge=1,
 
 
 @router.post("/conflicts/{conflict_id}/resolve")
-def resolve_conflict(conflict_id: int, device_id: str = Depends(verify_device_token)):
+def resolve_conflict(conflict_id: int, device_id: str = Depends(_scoped)):
     """Mark a conflict as reviewed (to restore the discarded version, the client simply
     saves it again, which creates a normal new edit)."""
     with get_db() as conn:

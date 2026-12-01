@@ -25,9 +25,21 @@ def hash_token(token: str) -> str:
 
 
 def _client_key(request: Optional[Request]) -> str:
+    """The client's address. X-Forwarded-For is honoured only when the direct peer is a configured
+    trusted proxy (CAHANGIR_TRUSTED_PROXIES); otherwise anyone could pick their throttle bucket."""
     if request is None or request.client is None:
         return "unknown"
-    return request.client.host or "unknown"
+    peer = request.client.host or "unknown"
+    from app.config import TRUSTED_PROXIES
+
+    if TRUSTED_PROXIES and peer in TRUSTED_PROXIES:
+        fwd = request.headers.get("x-forwarded-for", "")
+        hops = [h.strip() for h in fwd.split(",") if h.strip()]
+        # The right-most address not added by one of our own proxies is the client.
+        for hop in reversed(hops):
+            if hop not in TRUSTED_PROXIES:
+                return hop[:64]
+    return peer
 
 
 def _check_throttle(key: str):
@@ -80,18 +92,42 @@ def _lookup_device(conn, token: str) -> Optional[dict]:
     inside its rotation grace period. Admin credentials are never device credentials."""
     thash = hash_token(token)
     now = int(time.time() * 1000)
-    row = conn.execute("SELECT device_id, is_revoked, prev_token_hash FROM devices WHERE token_hash = ?;", (thash,)).fetchone()
+    row = conn.execute("SELECT device_id, is_revoked, prev_token_hash, scopes FROM devices WHERE token_hash = ?;", (thash,)).fetchone()
     if row:
         if row["prev_token_hash"]:
             # First use of the new token ends the grace period of the old one.
             conn.execute("UPDATE devices SET prev_token_hash = NULL, prev_valid_until = 0 WHERE device_id = ?;", (row["device_id"],))
-        return {"device_id": row["device_id"], "is_revoked": row["is_revoked"], "via_previous": False}
+        return {"device_id": row["device_id"], "is_revoked": row["is_revoked"], "via_previous": False, "scopes": parse_scopes(row["scopes"])}
     row = conn.execute(
-        "SELECT device_id, is_revoked FROM devices WHERE prev_token_hash = ? AND prev_valid_until > ?;", (thash, now)
+        "SELECT device_id, is_revoked, scopes FROM devices WHERE prev_token_hash = ? AND prev_valid_until > ?;", (thash, now)
     ).fetchone()
     if row:
-        return {"device_id": row["device_id"], "is_revoked": row["is_revoked"], "via_previous": True}
+        return {"device_id": row["device_id"], "is_revoked": row["is_revoked"], "via_previous": True, "scopes": parse_scopes(row["scopes"])}
     return None
+
+
+# Device scopes. Devices paired before schema v5 (scopes NULL) keep every legacy scope.
+SCOPE_SYNC = "sync"            # /api/sync and the entity REST APIs (tasks, reminders, ...)
+SCOPE_AI = "ai"                # /api/ai/*
+SCOPE_DEVICES_READ = "devices.read"  # GET /api/devices
+SCOPE_P2P = "p2p"              # GET /api/p2p/credentials (device-to-device mesh key)
+ALL_SCOPES = (SCOPE_SYNC, SCOPE_AI, SCOPE_DEVICES_READ, SCOPE_P2P)
+
+
+def parse_scopes(raw: Optional[str]) -> tuple:
+    if raw is None:
+        return ALL_SCOPES
+    return tuple(s for s in raw.split(",") if s in ALL_SCOPES)
+
+
+def require_scope(scope: str):
+    """Dependency: a valid device token whose device was granted `scope`. 403 otherwise."""
+    def dep(request: Request, authorization: Optional[str] = Header(None)) -> str:
+        device_id = verify_device_token(request, authorization)
+        if scope not in getattr(request.state, "device_scopes", ()):
+            raise HTTPException(status_code=403, detail={"error": "scope_missing", "message": f"This device is not allowed to use '{scope}'.", "scope": scope})
+        return device_id
+    return dep
 
 
 def verify_device_token(request: Request, authorization: Optional[str] = Header(None)) -> str:
@@ -108,6 +144,7 @@ def verify_device_token(request: Request, authorization: Optional[str] = Header(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or unknown device token.")
         if dev["is_revoked"]:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Device access has been revoked.")
+        request.state.device_scopes = dev["scopes"]
         conn.execute(
             "UPDATE devices SET last_seen_at = ? WHERE device_id = ?;",
             (int(time.time() * 1000), dev["device_id"]),

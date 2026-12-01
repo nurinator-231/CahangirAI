@@ -7,7 +7,8 @@
   "auth": {
     "device": "Authorization: Bearer <device token>. 401 = unknown token (re-pair), 403 = revoked (re-pair), 429 = too many failed attempts from this address.",
     "pairing": "Body field pairing_code (single-use, 10 min) or header X-Admin-Token. The admin token is never a device token.",
-    "none": "No credential."
+    "none": "No credential.",
+    "owner": "Device bearer token PLUS X-Owner-Session (from POST /api/account/device-login, ~10 min, memory only, bound to this device). 401 detail.error=session_required: sign in as the owner again."
   },
   "endpoints": [
     {"id": "pair", "method": "POST", "path": "/api/auth/register-device", "auth": "pairing",
@@ -27,8 +28,37 @@
     {"id": "devices", "method": "GET", "path": "/api/devices", "auth": "device", "request": [],
      "response_item": ["device_id", "device_name", "platform", "last_seen_at", "last_sync_at", "is_revoked"], "errors": {"401": "unknown", "403": "revoked"}},
     {"id": "ai_chat", "method": "POST", "path": "/api/ai/chat", "auth": "device", "request": ["messages", "task"], "response": ["text", "provider", "model"],
-     "errors": {"429": "per-device AI limit (Retry-After)", "503": "detail.error=ai_unavailable: no free provider available"}}
+     "errors": {"429": "per-device AI limit (Retry-After)", "503": "detail.error=ai_unavailable: no free provider available"}},
+    {"id": "owner_login", "method": "POST", "path": "/api/account/device-login", "auth": "device", "min_server_schema": 5,
+     "request": ["username", "password", "otp", "recovery_code"], "response": ["owner_session", "session_id", "expires_at"],
+     "errors": {"401": "detail.error = invalid_credentials | mfa_required | mfa_invalid (or an unknown device token)", "429": "too many failed sign-ins (Retry-After)"}},
+    {"id": "pairing_inspect", "method": "POST", "path": "/api/pairing/inspect", "auth": "owner", "min_server_schema": 5,
+     "request": ["request_id", "secret", "fingerprint"],
+     "response": ["request_id", "status", "device_id", "device_name", "device_type", "app_id", "app_version", "platform", "key_alg", "fingerprint", "fingerprint_short",
+                  "requested_scopes", "created_at", "expires_at", "existing_device"],
+     "errors": {"401": "session_required", "404": "invalid_challenge", "409": "already_decided | fingerprint_mismatch", "410": "expired", "429": "rate_limited"}},
+    {"id": "pairing_approve", "method": "POST", "path": "/api/pairing/approve", "auth": "owner", "min_server_schema": 5,
+     "request": ["request_id", "secret", "fingerprint", "scopes", "device_name"], "response": ["request_id", "status", "claim_expires_at"],
+     "errors": {"401": "session_required", "404": "invalid_challenge", "409": "already_decided | fingerprint_mismatch", "410": "expired", "422": "bad_scope"}},
+    {"id": "pairing_reject", "method": "POST", "path": "/api/pairing/reject", "auth": "owner", "min_server_schema": 5,
+     "request": ["request_id", "secret", "fingerprint"], "response": ["request_id", "status"],
+     "errors": {"401": "session_required", "404": "invalid_challenge", "409": "already_decided", "410": "expired"}}
   ],
+  "pairing_payload": {
+    "format": "cahangir://pair?v=1&r=<request_id>&s=<secret>&f=<first 16 hex chars of the device key fingerprint>",
+    "rules": "Scheme cahangir, host pair, v = 1, r = pr_ + 16 lowercase hex, s = base64url (A-Z a-z 0-9 - _), 16-64 chars, f optional = 16 lowercase hex. Other parameters are ignored. Anything else is not a Cahangir pairing code. The QR never holds a credential.",
+    "valid": ["cahangir://pair?v=1&r=pr_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv&f=0123456789abcdef",
+              "cahangir://pair?v=1&r=pr_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv",
+              "cahangir://pair?f=0123456789abcdef&s=Ab-_EfGhIjKlMnOpQrStUv&r=pr_fedcba9876543210&v=1&x=ignored"],
+    "invalid": ["https://example.com/pair?v=1&r=pr_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv",
+                "cahangir://pair?v=2&r=pr_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv",
+                "cahangir://pair?v=1&r=../etc&s=AbCdEfGhIjKlMnOpQrStUv",
+                "cahangir://pair?v=1&r=pr_0123456789abcdef",
+                "cahangir://pair?v=1&r=pr_0123456789abcdef&s=short",
+                "cahangir://pair?v=1&r=pr_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv&f=XYZ",
+                "cahangir://pair?v=1&r=pr_0123456789abcdef&s=Ab%20dEfGhIjKlMnOpQrStUv",
+                "cg_notapairingcode", ""]
+  },
   "entities": {
     "tasks": ["id", "title", "description", "category", "priority", "deadline", "estimated_minutes", "status", "completed_at", "source", "created_at", "updated_at", "deleted", "server_rev", "origin_device",
               "difficulty", "energy", "parent_id", "depends_on", "sort_order", "actual_minutes", "estimate_source", "parse_confidence"],
