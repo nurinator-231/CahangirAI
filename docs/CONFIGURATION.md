@@ -25,15 +25,13 @@ AI is optional. The planner, reminders, sync, clipboard and file transfer never 
 **A provider is used only if it is listed in `CAHANGIR_AI_PROVIDERS` *and* its key is set.** There is no implicit, default or paid fallback.
 
 ```
-CAHANGIR_AI_PROVIDERS=groq,gemini,cerebras     # order = priority
+CAHANGIR_AI_PROVIDERS=groq,cerebras,mistral    # order = priority (Gemini is not allowed and is ignored)
 GROQ_API_KEY=...
-GEMINI_API_KEY=...
 CEREBRAS_API_KEY=...
 ```
 
 | Name | Key variable | Default model | Cahangir's budget (req/min, req/day) | What you must do to stay free |
 |---|---|---|---|---|
-| `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash` (OpenAI-compatible endpoint) | 8 / 200 | Create the key in Google AI Studio in a Google Cloud project **without billing enabled**. Free-tier keys cannot be charged. |
 | `groq` | `GROQ_API_KEY` | `llama-3.3-70b-versatile` | 25 / 900 | Stay on the free plan (don't upgrade the org to a paid tier). |
 | `cerebras` | `CEREBRAS_API_KEY` | `llama-3.3-70b` | 25 / 1000 | Free tier, no payment method needed. |
 | `mistral` | `MISTRAL_API_KEY` | `mistral-small-latest` | 20 / 500 | Choose the free **Experiment** plan on La Plateforme. |
@@ -47,7 +45,7 @@ CAHANGIR_AI_<NAME>_MODEL=...
 CAHANGIR_AI_<NAME>_RPM=...
 CAHANGIR_AI_<NAME>_RPD=...
 CAHANGIR_AI_<NAME>_BASE_URL=...
-CAHANGIR_AI_ORDER_PARSE=groq,cerebras,gemini      # per task type: parse | chat | plan
+CAHANGIR_AI_ORDER_PARSE=groq,cerebras,mistral      # per task type: parse | chat | plan
 ```
 
 Behaviour:
