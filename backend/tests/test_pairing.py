@@ -449,7 +449,9 @@ def test_launcher_approves_with_device_bound_owner_session(portal, client, make_
     assert client.post("/api/pairing/inspect", headers=hdr, json=dev.ref()).status_code == 200
     # The owner session is bound to the phone: another device's token cannot use it.
     _, other = make_device("other")
-    assert client.post("/api/pairing/inspect", headers={**other, "X-Owner-Session": ow["owner_session"]}, json=dev.ref()).status_code == 401
+    r = client.post("/api/pairing/inspect", headers={**other, "X-Owner-Session": ow["owner_session"]}, json=dev.ref())
+    # The code is also in a header, so clients that cannot read a 401 body never confuse it with a lost device token.
+    assert r.status_code == 401 and r.headers["x-cahangir-error"] == "session_required"
     # No cookie, no CSRF needed for the native client; approval works and the device gets its token.
     assert client.post("/api/pairing/approve", headers=hdr, json=dev.ref()).status_code == 200
     assert dev.claim().json()["status"] == "approved"

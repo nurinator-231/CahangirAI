@@ -89,13 +89,18 @@ class SlidingLimiter:
                 lim._hits.clear()
 
 
+# The error code is also sent as a header: some HTTP clients (the JDK's HttpURLConnection in streaming mode) drop
+# the body of a 401, and a client must never mistake "owner sign-in expired" for "this device is no longer paired".
+ERROR_HEADER = "X-Cahangir-Error"
+
+
 def rate_limited(retry_s: int, message: str = "Too many attempts. Try again later."):
     return HTTPException(status_code=429, detail={"error": "rate_limited", "message": message, "retry_after_s": retry_s},
-                         headers={"Retry-After": str(retry_s)})
+                         headers={"Retry-After": str(retry_s), ERROR_HEADER: "rate_limited"})
 
 
 def error(status: int, code: str, message: str):
-    return HTTPException(status_code=status, detail={"error": code, "message": message})
+    return HTTPException(status_code=status, detail={"error": code, "message": message}, headers={ERROR_HEADER: code})
 
 
 @dataclass
