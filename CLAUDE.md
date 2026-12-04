@@ -3,7 +3,7 @@
 Backend (FastAPI + SQLite, `backend/`), old Android app (`app/`, WebView), Windows app (`desktop/`, Tauri),
 shared planner (`shared/planner/planner.js`, the single authoritative planning engine).
 
-Read first: `docs/ARCHITECTURE.md`, `docs/LAUNCHER_INTEGRATION.md` (Cahangir Launcher, contract v1, schema 3),
+Read first: `docs/ECOSYSTEM.md` (all four repos, production state, operations, open items), `docs/ARCHITECTURE.md`, `docs/LAUNCHER_INTEGRATION.md` (Cahangir Launcher, contract v1, schema 3),
 `docs/PAIRING.md` (owner account, device registry, QR pairing, schema 5).
 
 Rules:
