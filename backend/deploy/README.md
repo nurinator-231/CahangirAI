@@ -15,6 +15,8 @@ needed for `systemctl`). Kept as executed for the record and as the template for
   **copy** of a production snapshot (17 scenarios: success, manual rollback, fail-closed path checks, start/migration
   failure, error after stop, failed code copy, tampered backup, interrupted and failed rollback).
   `rehearse_prod_copy.py <snapshot.db>` checks the migration on a copy (every row of every table unchanged).
+  `migration_token_rehearsal.py` creates data with the real old version through its API (device pairing + sync), starts
+  the new version on the same files and checks that the old device token, tasks, reminders and ownership survive (12 checks).
 
 Never commit production databases, snapshots, `cahangir.env` or the admin token. For the next version copy `4.2.0/` to a
 new folder and update the version strings, package name and expected schema.
