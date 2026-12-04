@@ -14,6 +14,7 @@ os.environ["CAHANGIR_BACKUP_DIR"] = os.path.join(_TMP, "backups")
 os.environ["CAHANGIR_DB_PATH"] = os.path.join(_TMP, "data", "test.db")
 os.environ["CAHANGIR_ADMIN_TOKEN"] = "test_admin_secret_123"
 os.environ["CAHANGIR_BACKUP_INTERVAL_HOURS"] = "0"
+os.environ["CAHANGIR_PORTAL_ORIGINS"] = "https://portal.example"
 for k in list(os.environ):
     if k.startswith("CAHANGIR_AI_") or k.endswith("_API_KEY") or k == "GITHUB_MODELS_TOKEN":
         del os.environ[k]
@@ -21,6 +22,7 @@ for k in list(os.environ):
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.auth import reset_throttle  # noqa: E402
+from app.owner_auth import SlidingLimiter  # noqa: E402
 from app.database import init_db  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -37,6 +39,7 @@ def client():
 @pytest.fixture(autouse=True)
 def _reset_throttle():
     reset_throttle()
+    SlidingLimiter.reset_all()
     yield
 
 

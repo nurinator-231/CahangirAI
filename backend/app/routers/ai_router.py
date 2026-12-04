@@ -5,8 +5,10 @@ from pydantic import BaseModel, Field
 
 from app.ai import planner_parse
 from app.ai.router import NoProviderAvailable, get_router
-from app.auth import DeviceRateLimiter, verify_device_token
+from app.auth import DeviceRateLimiter, SCOPE_AI, require_scope
 from app.database import now_ms
+
+_scoped = require_scope(SCOPE_AI)
 
 router = APIRouter(prefix="/api/ai", tags=["AI Router"])
 
@@ -41,7 +43,7 @@ def _unavailable(e: NoProviderAvailable):
 
 
 @router.get("/providers")
-def providers(device_id: str = Depends(verify_device_token)):
+def providers(device_id: str = Depends(_scoped)):
     """Status of every supported free-tier provider (keys are never returned)."""
     r = get_router()
     st = r.status()
@@ -56,7 +58,7 @@ SYSTEM_CHAT = (
 
 
 @router.post("/chat")
-def chat(req: ChatRequest, device_id: str = Depends(verify_device_token)):
+def chat(req: ChatRequest, device_id: str = Depends(_scoped)):
     _ai_limiter.check(device_id)
     msgs: List[Dict[str, str]] = [{"role": "system", "content": SYSTEM_CHAT + (f"\nContext: {req.context}" if req.context else "")}]
     msgs += [m.model_dump() for m in req.messages if m.role != "system"]
@@ -68,7 +70,7 @@ def chat(req: ChatRequest, device_id: str = Depends(verify_device_token)):
 
 
 @router.post("/parse")
-def parse(req: ParseRequest, device_id: str = Depends(verify_device_token)):
+def parse(req: ParseRequest, device_id: str = Depends(_scoped)):
     """Natural-language -> structured tasks/events, validated against the input text."""
     _ai_limiter.check(device_id)
     msgs = planner_parse.build_messages(req.text, req.now_local, req.tz_offset_minutes, req.weekday)

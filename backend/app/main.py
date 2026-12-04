@@ -6,9 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.backup import AutoBackup
-from app.config import APP_VERSION, CORS_ORIGINS, HOST, LOG_LEVEL, PORT
+from app.config import APP_VERSION, CORS_ORIGINS, HOST, LOG_LEVEL, PORT, PORTAL_ORIGINS
 from app.database import init_db
-from app.routers import ai_router, auth_router, health_router, sync_router
+from app.routers import account_router, ai_router, auth_router, health_router, pairing_router, portal_router, sync_router
 from app.routers.entity_router import build_router, reminders_extras
 
 logging.basicConfig(
@@ -44,6 +44,40 @@ async def unhandled_error(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": {"error": "internal_error", "message": "Internal server error."}})
 
 
+PORTAL_PREFIXES = ("/api/account", "/api/portal", "/api/pairing")
+
+
+@app.middleware("http")
+async def portal_cors_and_headers(request: Request, call_next):
+    """Credentialed CORS only for the owner/pairing API and only for the configured portal origins
+    (CAHANGIR_PORTAL_ORIGINS). Everything else keeps the previous behaviour. Adds no-store and basic
+    hardening headers to the owner API."""
+    path = request.url.path
+    portal = path.startswith(PORTAL_PREFIXES)
+    origin = (request.headers.get("origin") or "").rstrip("/")
+    allowed = portal and origin in PORTAL_ORIGINS
+    if portal and request.method == "OPTIONS" and request.headers.get("access-control-request-method"):
+        if not allowed:
+            return JSONResponse(status_code=403, content={"detail": {"error": "bad_origin", "message": "Origin not allowed."}})
+        resp = JSONResponse(status_code=204, content=None)
+        resp.headers.update({
+            "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Allow-Methods": "GET, POST, PATCH", "Access-Control-Allow-Headers": "Content-Type, X-CSRF-Token",
+            "Access-Control-Max-Age": "600", "Vary": "Origin",
+        })
+        return resp
+    response = await call_next(request)
+    if portal:
+        if allowed:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers["Vary"] = "Origin"
+        response.headers.setdefault("Cache-Control", "no-store")
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 if CORS_ORIGINS:
     app.add_middleware(
         CORSMiddleware,
@@ -58,6 +92,10 @@ app.include_router(auth_router.devices_router)
 app.include_router(sync_router.router)
 app.include_router(health_router.router)
 app.include_router(ai_router.router)
+app.include_router(account_router.router)
+app.include_router(pairing_router.router)
+app.include_router(pairing_router.key_router)
+app.include_router(portal_router.router)
 
 _reminders = build_router("reminders", "/api/reminders", "Reminders", order_by="COALESCE(snooze, due) ASC", default_status="active")
 reminders_extras(_reminders)

@@ -149,11 +149,11 @@ def test_v3_to_v4_migration_adds_task_intelligence_columns(tmp_path, monkeypatch
     monkeypatch.setattr(database, "DB_PATH", db)
     monkeypatch.setattr(database, "BACKUP_DIR", bk)
     database.init_db()
-    assert len(list(bk.glob("pre_migration_v3_to_v4_*.db"))) == 1
+    assert len(list(bk.glob("pre_migration_v3_to_v*.db"))) == 1
 
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 4
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == database.CURRENT_SCHEMA_VERSION
     t = dict(conn.execute("SELECT * FROM tasks WHERE id='t1'").fetchone())
     b = dict(conn.execute("SELECT * FROM plan_blocks WHERE id='b1'").fetchone())
     assert {k: t[k] for k in before_t} == before_t and {k: b[k] for k in before_b} == before_b
@@ -161,3 +161,44 @@ def test_v3_to_v4_migration_adds_task_intelligence_columns(tmp_path, monkeypatch
         assert t[col] is None
     assert b["actual_start"] is None and b["actual_end"] is None
 
+
+
+def test_v4_to_v5_migration_keeps_devices_and_access(tmp_path, monkeypatch):
+    """v5 is additive: existing devices keep their token and every legacy scope (scopes NULL),
+    get a readable device type, and the new tables start empty (no account exists)."""
+    db = str(tmp_path / "v4.db")
+    bk = tmp_path / "bk"
+    bk.mkdir()
+    _make_v1_db(db)
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    database._apply_migration_v2(conn)
+    database._apply_migration_v3(conn)
+    database._apply_migration_v4(conn)
+    for v in (2, 3, 4):
+        conn.execute("INSERT INTO schema_version VALUES (?, ?);", (v, v))
+    conn.execute("INSERT INTO devices (device_id, device_name, token_hash, created_at, last_seen_at, is_revoked, platform) VALUES ('s25', 'S25', 'h1', 1, 2, 0, 'android-launcher');")
+    conn.execute("INSERT INTO devices (device_id, device_name, token_hash, created_at, last_seen_at, is_revoked, platform) VALUES ('pc', 'PC', 'h2', 1, 5, 1, 'windows');")
+    conn.commit()
+    before = {r["device_id"]: dict(r) for r in conn.execute("SELECT * FROM devices")}
+    conn.close()
+
+    monkeypatch.setattr(database, "DB_PATH", db)
+    monkeypatch.setattr(database, "BACKUP_DIR", bk)
+    database.init_db()
+    assert len(list(bk.glob("pre_migration_v4_to_v5_*.db"))) == 1
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
+    after = {r["device_id"]: dict(r) for r in conn.execute("SELECT * FROM devices")}
+    for dev_id, row in before.items():
+        assert {k: after[dev_id][k] for k in row} == row
+        assert after[dev_id]["scopes"] is None and after[dev_id]["public_key"] is None
+        assert after[dev_id]["paired_via"] == "legacy"
+    assert after["s25"]["device_type"] == "phone" and after["pc"]["device_type"] == "desktop"
+    assert after["pc"]["revoked_at"] == 5 and after["s25"]["revoked_at"] is None
+    for table in ("accounts", "account_sessions", "recovery_codes", "pairing_requests", "key_challenges", "security_events"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    # Running init_db again changes nothing (idempotent).
+    conn.close()
+    database.init_db()

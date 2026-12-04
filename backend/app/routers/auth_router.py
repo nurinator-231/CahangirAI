@@ -7,7 +7,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 
 from app.auth import (
-    ROTATION_GRACE_MS, _check_throttle, _client_key, _record_failure, admin_dependency, hash_token,
+    ROTATION_GRACE_MS, SCOPE_DEVICES_READ, SCOPE_P2P, require_scope, _check_throttle, _client_key, _record_failure, admin_dependency, hash_token,
     verify_admin_token, verify_device_token,
 )
 from app.config import APP_VERSION
@@ -16,6 +16,7 @@ from app.models import (
     CapabilitiesResponse, DeviceItem, DeviceRegisterRequest, DeviceRegisterResponse, DeviceRevokeRequest,
     PairingCodeResponse, TokenRotateResponse, WhoAmIResponse,
 )
+from app import audit
 from app.sync_engine import release_device_reminders
 
 API_CONTRACT_VERSION = 1
@@ -103,18 +104,21 @@ def register_device(req: DeviceRegisterRequest, request: Request, x_admin_token:
             verify_admin_token(x_admin_token or req.admin_token, request)
         conn.execute(
             """
-            INSERT INTO devices (device_id, device_name, token_hash, created_at, last_seen_at, is_revoked, platform)
-            VALUES (?, ?, ?, ?, ?, 0, ?)
+            INSERT INTO devices (device_id, device_name, token_hash, created_at, last_seen_at, is_revoked, platform, paired_via)
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?)
             ON CONFLICT(device_id) DO UPDATE SET
                 device_name = excluded.device_name,
                 token_hash = excluded.token_hash,
                 last_seen_at = excluded.last_seen_at,
                 platform = CASE WHEN excluded.platform != '' THEN excluded.platform ELSE devices.platform END,
                 prev_token_hash = NULL, prev_valid_until = 0,
-                is_revoked = 0;
+                is_revoked = 0, revoked_at = NULL,
+                paired_via = excluded.paired_via;
             """,
-            (req.device_id, req.device_name, hash_token(api_token), now, now, req.platform),
+            (req.device_id, req.device_name, hash_token(api_token), now, now, req.platform, "code" if req.pairing_code else "admin"),
         )
+        audit.record(conn, "device_paired", actor="pairing-code" if req.pairing_code else "admin-token", device_id=req.device_id,
+                     ip=_client_key(request), detail=req.device_name[:80])
     return DeviceRegisterResponse(
         device_id=req.device_id,
         device_name=req.device_name,
@@ -139,15 +143,19 @@ def revoke_device(req: DeviceRevokeRequest, request: Request, x_admin_token: Opt
         released = _revoke(conn, req.device_id)
         if released is None:
             raise HTTPException(status_code=404, detail="Device not found")
+        audit.record(conn, "device_revoked", actor="admin-token", device_id=req.device_id, ip=_client_key(request))
     return {"success": True, "message": f"Device '{req.device_id}' revoked.", "reminders_released": released}
 
 
 def _revoke(conn, device_id: str) -> Optional[int]:
+    now = now_ms()
     cur = conn.execute(
-        "UPDATE devices SET is_revoked = 1, prev_token_hash = NULL, prev_valid_until = 0 WHERE device_id = ?;", (device_id,)
+        "UPDATE devices SET is_revoked = 1, revoked_at = ?, prev_token_hash = NULL, prev_valid_until = 0 WHERE device_id = ?;", (now, device_id)
     )
     if cur.rowcount == 0:
         return None
+    # Owner sign-ins bound to this device end with it.
+    conn.execute("UPDATE account_sessions SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL;", (now, device_id))
     rotate_mesh_key(conn)
     return release_device_reminders(conn, device_id)
 
@@ -171,16 +179,17 @@ def rotate_token(device_id: str = Depends(verify_device_token)):
 
 
 @router.post("/unpair")
-def unpair(device_id: str = Depends(verify_device_token)):
+def unpair(request: Request, device_id: str = Depends(verify_device_token)):
     """The calling device removes itself: its token stops working immediately, the P2P mesh
     key is rotated and the device is removed from every reminder's notify_devices."""
     with get_db() as conn:
         released = _revoke(conn, device_id)
+        audit.record(conn, "device_unpaired", actor="device", device_id=device_id, ip=_client_key(request))
     return {"success": True, "device_id": device_id, "reminders_released": released or 0}
 
 
 @devices_router.get("/devices", response_model=List[DeviceItem])
-def list_devices(device_id: str = Depends(verify_device_token)):
+def list_devices(device_id: str = Depends(require_scope(SCOPE_DEVICES_READ))):
     """Paired devices with their last reported P2P addresses (no secrets)."""
     with get_db() as conn:
         rows = conn.execute("SELECT * FROM devices WHERE is_revoked = 0 ORDER BY last_seen_at DESC;").fetchall()
@@ -188,7 +197,7 @@ def list_devices(device_id: str = Depends(verify_device_token)):
 
 
 @devices_router.get("/p2p/credentials")
-def p2p_credentials(device_id: str = Depends(verify_device_token)):
+def p2p_credentials(device_id: str = Depends(require_scope(SCOPE_P2P))):
     """Shared secret used to authenticate direct device-to-device requests
     (HMAC-SHA256). Only paired, non-revoked devices can obtain it."""
     with get_db() as conn:
@@ -215,6 +224,7 @@ def capabilities(device_id: str = Depends(verify_device_token)):
     ai = any(p["available"] for p in get_router().status())
     with get_db() as conn:
         ver = schema_version(conn)
+        owner = conn.execute("SELECT COUNT(*) FROM accounts;").fetchone()[0] > 0
     return CapabilitiesResponse(
         api_contract=API_CONTRACT_VERSION,
         sync_protocol=SYNC_PROTOCOL_VERSION,
@@ -225,6 +235,8 @@ def capabilities(device_id: str = Depends(verify_device_token)):
             "reminder_ownership": True,
             "token_rotation": True,
             "pairing_codes": True,
+            "qr_pairing": True,
+            "owner_account": owner,
             "idempotency_keys": True,
             "ai_chat": ai,
             "ai_parse": ai,

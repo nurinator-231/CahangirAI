@@ -10,7 +10,7 @@ from app.config import BACKUP_DIR, DB_PATH
 
 logger = logging.getLogger("cahangir.db")
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 
 def now_ms() -> int:
@@ -115,6 +115,9 @@ def init_db():
         if version < 4:
             _apply_migration_v4(conn)
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (4, ?);", (now_ms(),))
+        if version < 5:
+            _apply_migration_v5(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (5, ?);", (now_ms(),))
 
 
 def _columns(conn, table):
@@ -343,3 +346,138 @@ def _apply_migration_v4(conn: sqlite3.Connection):
     _add_column(conn, "plan_blocks", "actual_start INTEGER")
     _add_column(conn, "plan_blocks", "actual_end INTEGER")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_id);")
+
+
+def _apply_migration_v5(conn: sqlite3.Connection):
+    """v5 (device registry, owner account, QR pairing): purely additive.
+
+    * devices: identity and trust columns. `scopes` NULL means "every legacy scope", so devices
+      paired before v5 keep exactly the access they had. `public_key` is NULL for them (they were
+      paired with the admin token or a pairing code, without a device key).
+    * accounts / account_sessions / recovery_codes: the owner account for the portal and for
+      approving devices. No account exists until the owner creates one on the server
+      (`python -m app.account create-owner`); there is no public sign-up.
+    * pairing_requests: short-lived, single-use QR pairing challenges (only a hash of the secret).
+    * key_challenges: single-use nonces for re-issuing a token to the holder of a device key.
+    * security_events: an audit trail shown to the owner (no secrets are written to it).
+    Rollback: older backends ignore the new columns and tables."""
+    for coldef in (
+        "device_type TEXT NOT NULL DEFAULT ''", "app_id TEXT NOT NULL DEFAULT ''", "public_key TEXT",
+        "key_fingerprint TEXT", "key_alg TEXT", "scopes TEXT", "paired_via TEXT NOT NULL DEFAULT ''",
+        "revoked_at INTEGER",
+    ):
+        _add_column(conn, "devices", coldef)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_devices_fingerprint ON devices(key_fingerprint);")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS accounts (
+            account_id TEXT PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            display_name TEXT NOT NULL DEFAULT '',
+            password_hash TEXT NOT NULL,
+            password_changed_at INTEGER NOT NULL,
+            totp_secret TEXT,
+            totp_pending_secret TEXT,
+            totp_last_step INTEGER NOT NULL DEFAULT 0,
+            totp_enabled_at INTEGER,
+            created_at INTEGER NOT NULL,
+            last_login_at INTEGER
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS account_sessions (
+            session_id TEXT PRIMARY KEY,
+            token_hash TEXT NOT NULL UNIQUE,
+            account_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            device_id TEXT,
+            csrf_token TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            last_used_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            idle_timeout_ms INTEGER NOT NULL,
+            ip TEXT NOT NULL DEFAULT '',
+            user_agent TEXT NOT NULL DEFAULT '',
+            mfa INTEGER NOT NULL DEFAULT 0,
+            revoked_at INTEGER
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_account ON account_sessions(account_id, revoked_at);")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS recovery_codes (
+            code_hash TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            used_at INTEGER
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_requests (
+            request_id TEXT PRIMARY KEY,
+            secret_hash TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            device_name TEXT NOT NULL,
+            device_type TEXT NOT NULL,
+            app_id TEXT NOT NULL,
+            app_version TEXT NOT NULL DEFAULT '',
+            platform TEXT NOT NULL DEFAULT '',
+            public_key TEXT NOT NULL,
+            key_alg TEXT NOT NULL,
+            key_fingerprint TEXT NOT NULL,
+            scopes TEXT NOT NULL,
+            status TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            decided_at INTEGER,
+            decided_by TEXT,
+            granted_scopes TEXT,
+            granted_name TEXT,
+            claim_expires_at INTEGER,
+            consumed_at INTEGER,
+            last_claim_ts INTEGER NOT NULL DEFAULT 0,
+            failed_attempts INTEGER NOT NULL DEFAULT 0,
+            client_ip TEXT NOT NULL DEFAULT ''
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pairing_status ON pairing_requests(status, expires_at);")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS key_challenges (
+            nonce_hash TEXT PRIMARY KEY,
+            device_id TEXT NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS security_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            actor TEXT NOT NULL DEFAULT '',
+            device_id TEXT,
+            ip TEXT NOT NULL DEFAULT '',
+            detail TEXT NOT NULL DEFAULT ''
+        );
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_security_events_at ON security_events(at);")
+    # Existing devices: derive a type from the platform they reported, so the registry is readable.
+    conn.execute(
+        """UPDATE devices SET device_type = CASE
+               WHEN platform LIKE 'android%' THEN 'phone'
+               WHEN platform LIKE 'windows%' OR platform LIKE 'desktop%' THEN 'desktop'
+               ELSE 'other' END
+           WHERE device_type = '';"""
+    )
+    conn.execute("UPDATE devices SET paired_via = 'legacy' WHERE paired_via = '';")
+    conn.execute("UPDATE devices SET revoked_at = last_seen_at WHERE is_revoked = 1 AND revoked_at IS NULL;")
