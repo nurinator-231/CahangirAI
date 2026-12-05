@@ -9,17 +9,11 @@ from app.ai import planner_parse
 from app.ai.router import AIRouter, NoProviderAvailable, set_router
 from app.database import get_db
 
-KEYS = {"GROQ_API_KEY": "k1", "GEMINI_API_KEY": "k2", "OPENROUTER_API_KEY": "k3", "CEREBRAS_API_KEY": "k4"}
+KEYS = {"GROQ_API_KEY": "k1", "GEMINI_API_KEY": "k2", "MISTRAL_API_KEY": "k5", "OPENROUTER_API_KEY": "k3", "CEREBRAS_API_KEY": "k4"}
 
 
 def ok_body(text="hello", model="m"):
     return {"model": model, "choices": [{"message": {"content": text}}], "usage": {"prompt_tokens": 3, "completion_tokens": 2}}
-
-
-def gemini_body(text="hello"):
-    """Native Gemini generateContent response."""
-    return {"candidates": [{"content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP"}],
-            "usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 2}, "modelVersion": "gemini-2.5-flash"}
 
 
 class Recorder:
@@ -71,32 +65,32 @@ def test_provider_with_key_but_not_enabled_is_never_called():
 
 
 def test_fallback_on_rate_limit_then_cooldown():
-    env = dict(KEYS, CAHANGIR_AI_PROVIDERS="groq,gemini")
+    env = dict(KEYS, CAHANGIR_AI_PROVIDERS="groq,mistral")
     r, rec = make_router(env, {
         "api.groq.com": [httpx.Response(429, headers={"retry-after": "30"}, json={"error": {"message": "Rate limit reached for requests per minute"}})],
-        "generativelanguage.googleapis.com": [httpx.Response(200, json=gemini_body("from gemini"))],
+        "api.mistral.ai": [httpx.Response(200, json=ok_body("from mistral"))],
     })
     res = r.complete("chat", MSG)
-    assert res.provider == "gemini" and res.text == "from gemini"
+    assert res.provider == "mistral" and res.text == "from mistral"
     st = {p["name"]: p for p in r.status()}
     assert st["groq"]["status"] == "rate_limited" and not st["groq"]["available"]
     # Next call skips groq entirely while it cools down.
     rec.calls.clear()
     r.complete("chat", MSG)
-    assert [h for h, _ in rec.calls] == ["generativelanguage.googleapis.com"]
+    assert [h for h, _ in rec.calls] == ["api.mistral.ai"]
 
 
 def test_quota_exhaustion_disables_until_tomorrow_and_402_never_retried():
-    env = dict(KEYS, CAHANGIR_AI_PROVIDERS="gemini,groq")
+    env = dict(KEYS, CAHANGIR_AI_PROVIDERS="mistral,groq")
     r, rec = make_router(env, {
-        "generativelanguage.googleapis.com": [httpx.Response(429, json={"error": {"status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded for metric: requests per day"}})],
+        "api.mistral.ai": [httpx.Response(429, json={"error": {"message": "Quota exceeded for metric: requests per day"}})],
         "api.groq.com": [httpx.Response(402, json={"error": {"message": "payment required"}})],
     })
     with pytest.raises(NoProviderAvailable) as ei:
         r.complete("parse", MSG)
     assert len(rec.calls) == 2  # exactly one call each, no retries
     st = {p["name"]: p for p in r.status()}
-    assert st["gemini"]["status"] == "quota_exhausted"
+    assert st["mistral"]["status"] == "quota_exhausted"
     assert st["groq"]["status"] == "quota_exhausted"
     assert any("quota" in a.get("error", "") for a in ei.value.attempts)
 
@@ -113,12 +107,12 @@ def test_transient_error_retried_once_then_fallback():
 
 
 def test_timeout_falls_back():
-    env = dict(KEYS, CAHANGIR_AI_PROVIDERS="groq,gemini")
+    env = dict(KEYS, CAHANGIR_AI_PROVIDERS="groq,mistral")
     r, _ = make_router(env, {
         "api.groq.com": [httpx.ReadTimeout("t"), httpx.ReadTimeout("t")],
-        "generativelanguage.googleapis.com": [httpx.Response(200, json=gemini_body())],
+        "api.mistral.ai": [httpx.Response(200, json=ok_body())],
     })
-    assert r.complete("chat", MSG).provider == "gemini"
+    assert r.complete("chat", MSG).provider == "mistral"
 
 
 def test_openrouter_paid_model_refused_without_any_call():
@@ -208,31 +202,14 @@ def test_parse_endpoint_with_mock_provider(client, make_device):
     assert all("k1" not in json.dumps(p) for p in st["providers"])  # keys never exposed
 
 
-def test_gemini_uses_native_endpoint_with_auth_key_header():
-    seen = []
-
-    def handler(request: httpx.Request):
-        seen.append(request)
-        return httpx.Response(200, json=gemini_body("salam"))
-
-    from app.ai.providers import build_provider
-    env = {"GEMINI_API_KEY": '"AQ.Ab8RN6test"'}  # quoted value must be tolerated
-    p = build_provider("gemini", env, client=httpx.Client(transport=httpx.MockTransport(handler)))
-    res = p.chat([{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}], json_mode=True)
-    assert res.text == "salam" and res.provider == "gemini"
-    req = seen[0]
-    assert req.url.path == "/v1beta/models/gemini-2.5-flash:generateContent"
-    assert req.headers["x-goog-api-key"] == "AQ.Ab8RN6test"
-    assert "authorization" not in req.headers and "key=" not in str(req.url)
-    body = json.loads(req.content)
-    assert body["systemInstruction"]["parts"][0]["text"] == "sys"
-    assert body["contents"] == [{"role": "user", "parts": [{"text": "hi"}]}]
-    assert body["generationConfig"]["responseMimeType"] == "application/json"
-
-
-def test_gemini_invalid_key_is_auth_failure():
-    from app.ai.providers import AuthFailed, build_provider
-    bad = httpx.Response(400, json={"error": {"code": 400, "message": "Invalid Auth key.", "status": "INVALID_ARGUMENT"}})
-    p = build_provider("gemini", {"GEMINI_API_KEY": "x"}, client=httpx.Client(transport=httpx.MockTransport(lambda r: bad)))
-    with pytest.raises(AuthFailed):
-        p.chat(MSG)
+def test_gemini_is_never_used_even_if_configured():
+    """The user forbids the Gemini API (2026-12-01): a leftover server config must not reach Google."""
+    from app.ai.providers import DEFAULT_PROVIDERS, build_provider
+    assert "gemini" not in DEFAULT_PROVIDERS
+    env = dict(KEYS, CAHANGIR_AI_PROVIDERS="gemini,groq", CAHANGIR_AI_ORDER_CHAT="gemini,groq")
+    r, rec = make_router(env, {"api.groq.com": [httpx.Response(200, json=ok_body("ok"))]})
+    assert r.complete("chat", MSG).provider == "groq"
+    assert [h for h, _ in rec.calls] == ["api.groq.com"]
+    assert "gemini" not in {p["name"] for p in r.status()}
+    with pytest.raises(ValueError):
+        build_provider("gemini", {"GEMINI_API_KEY": "x"})

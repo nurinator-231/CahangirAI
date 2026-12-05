@@ -29,9 +29,9 @@ logger = logging.getLogger("cahangir.ai")
 TASK_TYPES = ("parse", "chat", "plan")
 # Default preference per task: fast/structured-output models first for parsing.
 TASK_PREFERENCE = {
-    "parse": ["groq", "cerebras", "gemini", "mistral", "github", "openrouter"],
-    "plan": ["gemini", "groq", "cerebras", "mistral", "github", "openrouter"],
-    "chat": ["gemini", "groq", "mistral", "cerebras", "github", "openrouter"],
+    "parse": ["groq", "cerebras", "mistral", "github", "openrouter"],
+    "plan": ["groq", "cerebras", "mistral", "github", "openrouter"],
+    "chat": ["groq", "mistral", "cerebras", "github", "openrouter"],
 }
 
 
