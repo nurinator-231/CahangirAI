@@ -7,7 +7,8 @@
  *
  * Entity shapes match the synchronized database columns:
  *   task  {id,title,description,category,priority,deadline,estimated_minutes,status,completed_at}
- *   event {id,title,start_at,end_at,all_day,recurrence,confirmed}
+ *   event {id,title,start_at,end_at,all_day,recurrence,confirmed,
+ *          time_behavior,participation,valid_from,valid_until,exceptions}   (schema 6, all optional)
  *   block {id,task_id,start_at,end_at,status,locked,reason}
  * All times are epoch milliseconds; calendar arithmetic uses the device's local zone.
  */
@@ -89,6 +90,16 @@
     repeat = parseRepeat(repeat);
     if (!repeat || due == null) return null;
     var d = new Date(due), guard = 0;
+    if (repeat.type === 'yearly') {
+      // Same month/day/time every year in local time; 29 Feb falls on 28 Feb in other years (birthdays, anniversaries).
+      var o = new Date(due), k = 0, y;
+      do {
+        k++; y = o.getFullYear() + k;
+        var last = new Date(y, o.getMonth() + 1, 0).getDate();
+        d = new Date(y, o.getMonth(), Math.min(o.getDate(), last), o.getHours(), o.getMinutes(), o.getSeconds(), o.getMilliseconds());
+      } while (d.getTime() <= nowMs && k < 1000);
+      return d.getTime();
+    }
     do {
       if (repeat.type === 'daily') d.setDate(d.getDate() + 1);
       else if (repeat.type === 'weekly') d.setDate(d.getDate() + 7);
@@ -365,12 +376,26 @@
    * Never invents a deadline, time or duration: anything not stated is left null and
    * either asked about (questions) or reported (notes).
    */
+  // Birthdays and anniversaries: a yearly reminder at 00:00 local time on the day (not a task with a deadline).
+  var SPECIAL_DATE_RE = /\bbirthday\b|\bb-?day\b|\banniversary\b|\bad g[uü]n|\bild[oö]n[uü]m/; // also typed without Azerbaijani letters
+  var SPECIAL_JUNK_RE = /(?:,?\s*(?:please\s+)?(?:remind me\s+)?every year|,?\s*hər il(?:\s+xatırlat\S*)?|,?\s*xatırlat\S*)/g;
+  function specialTitle(clause, date, lang) {
+    var t = cleanTitle(clause, [date.text], lang).replace(SPECIAL_JUNK_RE, ' ');
+    var prev;
+    do { // trailing copula / prepositions left after removing the date ("is", "on", "-sidir", "-dır")
+      prev = t;
+      t = t.replace(/[\s,;:.-]+$/, '').replace(/\s+(?:is|on|at|in)$/i, '').replace(/\s*-?(?:s[iıuü])?d[iıuü]r$/i, '');
+    } while (t !== prev);
+    t = t.replace(/^\s*(?:remember that|note that|qeyd et ki)\s+/i, '').trim();
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+
   function parse(text, now, opts) {
     opts = opts || {};
     var nowMs = now instanceof Date ? now.getTime() : (now || Date.now());
     var lang = opts.lang || (/[əıöüşçğ]/i.test(text) ? 'az' : 'en');
     var clauses = splitClauses(text);
-    var tasks = [], events = [], questions = [], notes = [], intents = [];
+    var tasks = [], events = [], questions = [], notes = [], intents = [], reminders = [];
     var globalPriority = priorityOf(text);
     var last = null;
 
@@ -384,6 +409,16 @@
         return;
       }
       var date = findDate(clause, nowMs);
+      if (date && SPECIAL_DATE_RE.test(lower(clause))) {
+        var occ = atTime(date.day, 0, 0);
+        if (occ < sod(nowMs)) occ = nextDue(occ, { type: 'yearly' }, sod(nowMs) - 1);
+        var st = specialTitle(clause, date, lang);
+        if (st.length >= 2) {
+          var rem = { text: st, due: occ, repeat: { type: 'yearly' }, kind: /anniversary|ild[oö]n[uü]m/.test(lower(clause)) ? 'anniversary' : 'birthday', source_text: clause };
+          reminders.push(rem); last = null;
+          return;
+        }
+      }
       var time = findTime(clause);
       var vague = findVague(clause);
       var low = lower(clause);
@@ -447,7 +482,9 @@
           : '"' + e.title + '" nə qədər davam edir? (Boş vaxt hesablanarkən ' + DEFAULT_PREFS.defaultEventMinutes + ' dəq. götürüləcək.)' });
     });
     // 'intents' only when a command was found, so results for ordinary input stay exactly as before.
-    return { tasks: tasks, events: events, questions: questions, notes: notes, lang: lang, intents: intents.length ? intents : undefined };
+    var out = { tasks: tasks, events: events, questions: questions, notes: notes, lang: lang, intents: intents.length ? intents : undefined };
+    if (reminders.length) out.reminders = reminders; // only when present, so ordinary results stay exactly as before
+    return out;
   }
 
   /* ------------------------------------------------------------------ *
@@ -455,7 +492,40 @@
    * ------------------------------------------------------------------ */
   function eventEnd(ev, prefs) {
     if (ev.end_at && ev.end_at > ev.start_at) return ev.end_at;
+    // An all-day commitment the user marked as busy fills its day (legacy all-day rows keep the old length).
+    if (ev.all_day && ev.time_behavior === 'BUSY') return addDays(sod(ev.start_at), 1);
     return ev.start_at + (prefs || DEFAULT_PREFS).defaultEventMinutes * MIN;
+  }
+
+  /**
+   * Does this event occupy time? time_behavior: BUSY blocks; ALL_DAY_INFO and FREE never block (birthdays,
+   * holidays: shown, not subtracted); OPTIONAL_BUSY blocks only once participation is 'going'.
+   * Rows without time_behavior keep the old rule: timed events block, all-day events do not.
+   */
+  function blocksTime(ev) {
+    if (!ev) return false;
+    switch (ev.time_behavior) {
+      case 'BUSY': return true;
+      case 'OPTIONAL_BUSY': return ev.participation === 'going';
+      case 'ALL_DAY_INFO': case 'FREE': return false;
+      default: return !ev.all_day;
+    }
+  }
+
+  function jsonish(v) {
+    if (v == null || typeof v !== 'string') return v;
+    try { return JSON.parse(v); } catch (e) { return null; }
+  }
+
+  /** The waking window of a day: prefs.waking {"default": [s, e], "1".."7" (ISO weekday): [s, e] | null}, else dayStart/dayEnd. */
+  function windowFor(dayMs, prefs) {
+    var w = prefs.waking, iso = new Date(dayMs).getDay() || 7;
+    if (w && Object.prototype.hasOwnProperty.call(w, String(iso))) {
+      var v = w[String(iso)];
+      return v ? [hm(v[0]), hm(v[1])] : null;
+    }
+    if (w && w['default']) return [hm(w['default'][0]), hm(w['default'][1])];
+    return [hm(prefs.dayStart), hm(prefs.dayEnd)];
   }
 
   /** Expands recurring events into concrete occurrences overlapping [from, to). */
@@ -469,10 +539,18 @@
         if (ev.start_at < to && ev.start_at + len > from) out.push({ event: ev, start: ev.start_at, end: ev.start_at + len });
         return;
       }
+      // Schedule versions and one-off changes (timetables): validity range, cancelled and moved occurrences.
+      var exc = jsonish(ev.exceptions) || {}, cancelled = {}, moved = {};
+      (exc.cancelled || []).forEach(function (c) { cancelled[c] = true; });
+      (exc.moved || []).forEach(function (m) { if (m && m.from != null) moved[m.from] = m; });
       var s = ev.start_at, guard = 0;
       if (s < from - len) { var n = nextDue(s, rec, from - len); if (n != null) s = n; }
       while (s < to && guard++ < 1000) {
-        if (s + len > from) out.push({ event: ev, start: s, end: s + len, recurring: true });
+        var valid = (ev.valid_from == null || s >= ev.valid_from) && (ev.valid_until == null || s <= ev.valid_until);
+        if (valid && moved[s]) {
+          var mv = moved[s];
+          if (mv.start < to && mv.end > from) out.push({ event: ev, start: mv.start, end: mv.end, recurring: true, moved: true });
+        } else if (valid && !cancelled[s] && s + len > from) out.push({ event: ev, start: s, end: s + len, recurring: true });
         var nx = nextDue(s, rec, s);
         if (nx == null || nx <= s) break;
         s = nx;
@@ -494,10 +572,12 @@
   /** Free intervals inside working hours between from and to, excluding busy intervals. */
   function freeIntervals(busy, from, to, prefs) {
     prefs = Object.assign({}, DEFAULT_PREFS, prefs || {});
-    var ds = hm(prefs.dayStart), de = hm(prefs.dayEnd);
     var windows = [];
     for (var day = sod(from); day < to; day = addDays(day, 1)) {
       if (prefs.workDays.indexOf(new Date(day).getDay()) < 0) continue;
+      var win = windowFor(day, prefs);
+      if (!win) continue;
+      var ds = win[0], de = win[1];
       var ws = Math.max(atTime(day, ds[0], ds[1]), from), we = Math.min(atTime(day, de[0], de[1]), to);
       if (we > ws) windows.push({ start: ws, end: we });
     }
@@ -558,7 +638,7 @@
       var de = hm(prefs.dayEnd), total = Math.min(23 * 60 + 59, de[0] * 60 + de[1] + input.extendMinutes);
       prefs.dayEnd = pad(Math.floor(total / 60)) + ':' + pad(total % 60);
     }
-    var occ = expandEvents(input.events, sod(nowMs) - DAY, horizonEnd, prefs).filter(function (o) { return !o.event.all_day; });
+    var occ = expandEvents(input.events, sod(nowMs) - DAY, horizonEnd, prefs).filter(function (o) { return blocksTime(o.event); });
     var buf = prefs.eventBufferMinutes * MIN;
     var busy = occ.map(function (o) { return { start: o.start - buf, end: o.end + buf, label: o.event.title, kind: 'event' }; });
     extraBusy.forEach(function (x) { busy.push({ start: x.start, end: x.end, label: x.event.title, kind: 'busy' }); });
@@ -806,7 +886,9 @@
     var tasksById = {}; (data.tasks || []).forEach(function (t) { tasksById[t.id] = t; });
     var items = [];
     expandEvents(data.events, d0, d1, prefs).forEach(function (o) {
-      items.push({ type: 'event', start: o.start, end: o.end, title: o.event.title, id: o.event.id, all_day: !!o.event.all_day, recurring: !!o.recurring, unknown_length: !o.event.end_at });
+      var it = { type: 'event', start: o.start, end: o.end, title: o.event.title, id: o.event.id, all_day: !!o.event.all_day, recurring: !!o.recurring, unknown_length: !o.event.end_at };
+      if (o.event.time_behavior) { it.time_behavior = o.event.time_behavior; it.blocks = blocksTime(o.event); }
+      items.push(it);
     });
     (data.blocks || []).forEach(function (b) {
       if (b.deleted || b.start_at >= d1 || b.end_at <= d0) return;
@@ -823,7 +905,7 @@
         items.push({ type: 'reminder', start: at, end: at, title: r.text, id: r.id });
     });
     items.sort(function (a, b) { return a.start - b.start || (a.type === 'event' ? -1 : 1); });
-    var busy = items.filter(function (i) { return (i.type === 'event' && !i.all_day) || i.type === 'block'; }).map(function (i) { return { start: i.start, end: i.end }; });
+    var busy = items.filter(function (i) { return (i.type === 'event' && (i.blocks != null ? i.blocks : !i.all_day)) || i.type === 'block'; }).map(function (i) { return { start: i.start, end: i.end }; });
     var free = freeIntervals(busy, d0, d1, Object.assign({}, prefs, { workDays: [0, 1, 2, 3, 4, 5, 6] }));
     var freeMin = free.reduce(function (s, f) { return s + Math.round((f.end - f.start) / MIN); }, 0);
     return { day: d0, items: items, free: free, free_minutes: freeMin };
@@ -1087,7 +1169,7 @@
     var allowLate = {}; (input.allowLate || []).forEach(function (id) { allowLate[id] = true; });
     var blocks = (result.keep || []).filter(function (b) { return b.status !== 'done' && b.status !== 'skipped' && b.end_at > nowMs; })
       .concat(result.add || []).sort(function (a, b) { return a.start_at - b.start_at; });
-    var occ = expandEvents(input.events, sod(nowMs) - DAY, addDays(sod(nowMs), prefs.horizonDays + 1), prefs).filter(function (o) { return !o.event.all_day; });
+    var occ = expandEvents(input.events, sod(nowMs) - DAY, addDays(sod(nowMs), prefs.horizonDays + 1), prefs).filter(function (o) { return blocksTime(o.event); });
     var q = { overlaps: 0, event_overlaps: 0, outside_hours: 0, after_deadline: 0, dependency_violations: 0, short_breaks: 0,
       overloaded_days: [], unscheduled_minutes: 0, deadline_risks: 0, low_confidence: [] };
     var ds = hm(prefs.dayStart), de = hm(prefs.dayEnd), lastEnd = {}, perDay = {};
@@ -1096,8 +1178,8 @@
       if (i > 0 && blocks[i - 1].end_at > b.start_at) q.overlaps++;
       else if (i > 0 && b.start_at - blocks[i - 1].end_at < prefs.breakMinutes * MIN && sod(b.start_at) === sod(blocks[i - 1].end_at)) q.short_breaks++;
       if (!b.locked && occ.some(function (o) { return overlaps({ start: b.start_at, end: b.end_at }, o); })) q.event_overlaps++;
-      var day = sod(b.start_at);
-      if (b.start_at < atTime(day, ds[0], ds[1]) || b.end_at > atTime(day, de[0], de[1])) q.outside_hours++;
+      var day = sod(b.start_at), win = prefs.waking ? windowFor(day, prefs) : [ds, de];
+      if (!win || b.start_at < atTime(day, win[0][0], win[0][1]) || b.end_at > atTime(day, win[1][0], win[1][1])) q.outside_hours++;
       var t = taskById[b.task_id];
       if (t && t.deadline != null && t.deadline > nowMs && b.end_at > t.deadline && !allowLate[t.id]) q.after_deadline++;
       perDay[day] = (perDay[day] || 0) + (b.end_at - b.start_at) / MIN;
@@ -1127,7 +1209,7 @@
   function capacityReport(tasks, events, nowMs, prefs) {
     prefs = Object.assign({}, DEFAULT_PREFS, prefs || {});
     var start = ceilTo(nowMs, prefs.granularityMinutes), end = addDays(sod(nowMs), prefs.horizonDays + 1);
-    var occ = expandEvents(events, sod(nowMs) - DAY, end, prefs).filter(function (o) { return !o.event.all_day; });
+    var occ = expandEvents(events, sod(nowMs) - DAY, end, prefs).filter(function (o) { return blocksTime(o.event); });
     var buf = prefs.eventBufferMinutes * MIN;
     var busy = occ.map(function (o) { return { start: o.start - buf, end: o.end + buf }; });
     var free = freeIntervals(busy, start, end, prefs);
@@ -1273,7 +1355,7 @@
     overdueTasks: overdueTasks, completedTasks: completedTasks, byPriority: byPriority, deadlineReminders: deadlineReminders,
     blockReminder: blockReminder, eventReminder: eventReminder, nextDue: nextDue, categorize: categorize, priorityOf: priorityOf,
     findDuration: findDuration, findTime: findTime, findDate: findDate, splitClauses: splitClauses, fmtWhen: fmtWhen,
-    fmtMinutes: fmtMinutes, fmtClock: fmtClock, sod: sod, addDays: addDays, blockId: blockId, eventEnd: eventEnd, MIN: MIN, HOUR: HOUR, DAY: DAY,
+    fmtMinutes: fmtMinutes, fmtClock: fmtClock, blocksTime: blocksTime, windowFor: windowFor, sod: sod, addDays: addDays, blockId: blockId, eventEnd: eventEnd, MIN: MIN, HOUR: HOUR, DAY: DAY,
     // Task intelligence and the schedule engine (Phases 2-3)
     PLAN_PREFS: PLAN_PREFS, classifyDifficulty: classifyDifficulty, learnedRatio: learnedRatio, estimateDuration: estimateDuration,
     priorityScore: priorityScore, explainPriority: explainPriority, decompose: decompose, analyzeTask: analyzeTask,

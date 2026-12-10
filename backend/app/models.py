@@ -22,6 +22,9 @@ class SyncPushRequest(BaseModel):
     events: List[Dict[str, Any]] = Field(default_factory=list)
     plan_blocks: List[Dict[str, Any]] = Field(default_factory=list)
     clipboard_items: List[Dict[str, Any]] = Field(default_factory=list)
+    birthdays: List[Dict[str, Any]] = Field(default_factory=list)
+    holidays: List[Dict[str, Any]] = Field(default_factory=list)
+    schedules: List[Dict[str, Any]] = Field(default_factory=list)
     p2p: Optional[P2pInfo] = None
 
 
