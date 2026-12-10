@@ -18,5 +18,9 @@ needed for `systemctl`). Kept as executed for the record and as the template for
   `migration_token_rehearsal.py` creates data with the real old version through its API (device pairing + sync), starts
   the new version on the same files and checks that the old device token, tasks, reminders and ownership survive (12 checks).
 
+`4.3.0/` (prepared 2026-12-10, NOT executed): the same scripts for 4.2.0 → 4.3.0 (schema 5 → 6). `deploy.sh` refuses to
+run until `COMMIT` is replaced by the released commit id. `rehearsal/migration_rehearsal_4_3.py` (paths from
+`REHEARSAL_OLD`/`REHEARSAL_NEW`) passed 15/15 on throw-away data. See `docs/RELEASE_4.3.0.md`.
+
 Never commit production databases, snapshots, `cahangir.env` or the admin token. For the next version copy `4.2.0/` to a
 new folder and update the version strings, package name and expected schema.

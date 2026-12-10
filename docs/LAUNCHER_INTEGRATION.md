@@ -165,3 +165,12 @@ API drift: `tests/test_contract.py` compares the full OpenAPI document with the 
 launcher's call sequence against the contract; regenerate deliberately with
 `CAHANGIR_UPDATE_OPENAPI=1 python -m pytest tests/test_contract.py`. The snapshot depends on the FastAPI
 version; regenerate it after upgrading FastAPI.
+
+## 10. Schema 6 (4.3.0, prepared 2026-12-10)
+
+Additive. The launcher syncs `birthdays`, `holidays` and `schedules` like tasks; a schema-5 server ignores those
+arrays, so the rows stay pending on the phone until the upgrade. The launcher's command input calls
+`/api/assistant/command`; on 404, offline or unpaired it falls back to `planner.js` on the phone (preview, then
+saved on the phone after confirmation, labelled as such). Sources and server availability show an honest
+"needs the server" state on 4.2.0. Contract: `docs/contract/launcher-contract.json` (`sync_semantics.schema_6`).
+Details, deployment and rollback: `docs/RELEASE_4.3.0.md`.
