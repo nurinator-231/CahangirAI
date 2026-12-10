@@ -50,7 +50,7 @@ owner decides; nothing here was run against the live server.
 
 ## Evidence
 
-- `cd backend && python -m pytest -q`: 144 passed.
+- `cd backend && python -m pytest -q`: 155 passed (incl. impact analysis and the encrypted token store).
 - `TZ=Asia/Baku node --test shared/planner/*.test.js`: 52 passed.
 - `deploy/rehearsal/migration_rehearsal_4_3.py`: **15/15** on throw-away data. Old = `main` (4.2.0), new = this
   branch. Data is created through the 4.2.0 API (pairing + sync), then 4.3.0 starts on the same files. Checks:
