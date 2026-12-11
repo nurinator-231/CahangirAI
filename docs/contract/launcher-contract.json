@@ -8,6 +8,7 @@
     "device": "Authorization: Bearer <device token>. 401 = unknown token (re-pair), 403 = revoked (re-pair), 429 = too many failed attempts from this address.",
     "pairing": "Body field pairing_code (single-use, 10 min) or header X-Admin-Token. The admin token is never a device token.",
     "none": "No credential.",
+    "device_key": "No bearer token: the body is signed with the requesting device's own key (ECDSA P-256 DER or Ed25519, base64url) over 'cahangir-pairing-claim:v1\\n{request_id}\\n{timestamp}'. Timestamps (epoch ms) must increase with every call.",
     "owner": "Device bearer token PLUS X-Owner-Session (from POST /api/account/device-login, ~10 min, memory only, bound to this device). 401 detail.error=session_required: sign in as the owner again."
   },
   "endpoints": [
@@ -43,6 +44,13 @@
     {"id": "pairing_reject", "method": "POST", "path": "/api/pairing/reject", "auth": "owner", "min_server_schema": 5,
      "request": ["request_id", "secret", "fingerprint"], "response": ["request_id", "status"],
      "errors": {"401": "session_required", "404": "invalid_challenge", "409": "already_decided", "410": "expired"}},
+    {"id": "pairing_create", "method": "POST", "path": "/api/pairing/requests", "auth": "none", "min_server_schema": 5,
+     "request": ["device_id", "device_name", "device_type", "app_id", "app_version", "platform", "public_key", "scopes"],
+     "response": ["request_id", "secret", "qr_payload", "expires_at", "poll_interval_s", "fingerprint", "fingerprint_short"],
+     "errors": {"422": "bad_device_id | bad_public_key | bad_scope", "429": "rate_limited (Retry-After)"}},
+    {"id": "pairing_claim", "method": "POST", "path": "/api/pairing/requests/{request_id}/claim", "auth": "device_key", "min_server_schema": 5,
+     "request": ["timestamp", "signature"], "response": ["status", "expires_at", "device_id", "device_name", "api_token", "scopes"],
+     "errors": {"401": "bad_signature (or clock more than 5 min off)", "404": "not_found", "409": "replayed", "429": "rate_limited"}},
     {"id": "assistant_command", "method": "POST", "path": "/api/assistant/command", "auth": "device", "min_server_schema": 6,
      "request": ["text", "channel", "session_id", "timezone", "client_time"], "response": ["status", "message"],
      "note": "status: executed | needs_clarification | needs_confirmation | answered | client_action | cancelled | rejected. Optional: session_id (send the reply with it), question, options, preview, entity, id, saved ('server'), client_action {type: replan | open | plan_upkeep}, interpretation, conflicts, duplicates, data, note, corrections. Text and voice (channel) create identical entities.",
