@@ -52,6 +52,8 @@ DEVICE_OWNER_SESSION_S = _int_env("CAHANGIR_DEVICE_OWNER_SESSION_MINUTES", 10, 1
 PAIRING_TTL_S = _int_env("CAHANGIR_PAIRING_TTL_S", 120, 30, 900)
 # After approval, the device has this long to collect its credential.
 PAIRING_CLAIM_TTL_S = _int_env("CAHANGIR_PAIRING_CLAIM_TTL_S", 300, 60, 1800)
+# An owner-made join invite (QR shown on a connected device, scanned by the new one): single use, short-lived.
+PAIRING_INVITE_TTL_S = _int_env("CAHANGIR_PAIRING_INVITE_TTL_S", 180, 30, 900)
 # Behind a reverse proxy, the real client address comes from X-Forwarded-For, but only when the
 # direct peer is one of these proxy addresses (comma-separated). Empty: the header is ignored.
 TRUSTED_PROXIES = [p.strip() for p in os.environ.get("CAHANGIR_TRUSTED_PROXIES", "").split(",") if p.strip()]

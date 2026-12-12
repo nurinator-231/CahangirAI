@@ -27,6 +27,13 @@ owner decides; nothing here was run against the live server.
   no network code), an encrypted token store (Fernet, key from `CAHANGIR_INTEGRATION_KEY`), a speech engine
   registry (whisper.cpp adapter + word error rate), an AI model registry with a deterministic fallback.
   `/api/capabilities` keeps reporting `gmail`, `google_calendar`, `speech_to_text`, `ai_*` as **false**.
+- **Join invites (one-scan pairing):** a connected device's owner makes a single-use invite
+  (`POST /api/pairing/invites`, owner session, ~3 min, `CAHANGIR_PAIRING_INVITE_TTL_S`); the connected launcher shows it
+  as a QR code with the server address (`cahangir://join?…`, contract `join_payload`); the new launcher scans it and
+  joins with its own key (`POST /api/pairing/invites/redeem`, signed, no credential). The owner's sign-in on the
+  inviting device is the approval. Single use, only a hash of the secret is stored, wrong secrets close the invite,
+  an active device with another key is never replaced, everything is audited. New table `pairing_invites` (part of
+  schema 6). Status and cancel: `GET /api/pairing/invites/{id}`, `POST …/{id}/cancel`.
 - **planner.js:** `time_behavior`, per-weekday waking windows, schedule validity and exceptions; the yearly
   reminder and birthday parsing that existed only in the launcher's copy is now canonical (7 fixtures added;
   all 40 earlier fixture outputs are unchanged).
@@ -50,7 +57,7 @@ owner decides; nothing here was run against the live server.
 
 ## Evidence
 
-- `cd backend && python -m pytest -q`: 155 passed (incl. impact analysis and the encrypted token store).
+- `cd backend && python -m pytest -q`: 167 passed (incl. impact analysis, the encrypted token store and join invites).
 - `TZ=Asia/Baku node --test shared/planner/*.test.js`: 52 passed.
 - `deploy/rehearsal/migration_rehearsal_4_3.py`: **15/15** on throw-away data. Old = `main` (4.2.0), new = this
   branch. Data is created through the 4.2.0 API (pairing + sync), then 4.3.0 starts on the same files. Checks:

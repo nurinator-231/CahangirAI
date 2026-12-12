@@ -47,6 +47,11 @@ CLAIM_SKEW_MS = 5 * 60 * 1000
 CLAIM_MESSAGE = "cahangir-pairing-claim:v1\n{request_id}\n{timestamp}"
 KEY_TOKEN_MESSAGE = "cahangir-key-token:v1\n{device_id}\n{nonce}"
 KEY_CHALLENGE_TTL_MS = 60 * 1000
+INVITE_REDEEM_MESSAGE = "cahangir-invite-redeem:v1\n{invite_id}\n{device_id}"
+DEFAULT_INVITE_SCOPES = ("ai", "devices.read", "sync")
+MAX_OPEN_INVITES = 5
+_INVITE_ID_RE = re.compile(r"^pi_[0-9a-f]{16}$")
+_redeem_limiter = SlidingLimiter(20, 600)        # redeem attempts per client address
 
 _ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
 _create_limiter = SlidingLimiter(10, 600)        # new requests per client address
@@ -228,20 +233,20 @@ def create_request(req: PairingCreate, request: Request):
                           expires_at=expires, poll_interval_s=2, fingerprint=fp, fingerprint_short=short_fingerprint(fp))
 
 
-def _install_device(conn, r: dict, token: str) -> None:
+def _install_device(conn, r: dict, token: str, paired_via: str = "qr") -> None:
     now = now_ms()
     conn.execute(
         """INSERT INTO devices (device_id, device_name, token_hash, created_at, last_seen_at, is_revoked, platform, app_version,
                device_type, app_id, public_key, key_fingerprint, key_alg, scopes, paired_via, revoked_at)
-           VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'qr', NULL)
+           VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
            ON CONFLICT(device_id) DO UPDATE SET
                device_name = excluded.device_name, token_hash = excluded.token_hash, last_seen_at = excluded.last_seen_at,
                is_revoked = 0, revoked_at = NULL, prev_token_hash = NULL, prev_valid_until = 0,
                platform = excluded.platform, app_version = excluded.app_version, device_type = excluded.device_type,
                app_id = excluded.app_id, public_key = excluded.public_key, key_fingerprint = excluded.key_fingerprint,
-               key_alg = excluded.key_alg, scopes = excluded.scopes, paired_via = 'qr';""",
+               key_alg = excluded.key_alg, scopes = excluded.scopes, paired_via = excluded.paired_via;""",
         (r["device_id"], r["granted_name"] or r["device_name"], hash_token(token), now, now, r["platform"], r["app_version"],
-         r["device_type"], r["app_id"], r["public_key"], r["key_fingerprint"], r["key_alg"], r["granted_scopes"] or ""),
+         r["device_type"], r["app_id"], r["public_key"], r["key_fingerprint"], r["key_alg"], r["granted_scopes"] or "", paired_via),
     )
 
 
@@ -447,3 +452,177 @@ def key_token(req: KeyTokenRequest, request: Request):
         _key_limiter.hit(ip)
         raise error(401, "bad_signature", "The challenge or signature is not valid.")
     return KeyTokenResponse(device_id=req.device_id, api_token=token)
+
+
+# ---------------------------------------------------------------- invites (the reverse direction)
+# A connected device's owner makes a single-use invite; the connected device shows it as a QR code together with
+# the server address; the new device scans it and joins with its own key. The owner's sign-in on the inviting
+# device IS the approval, given before the code exists. The secret is a short-lived bearer invite (like a pairing
+# code): single use, ~3 min, only its hash is stored, wrong secrets close it, and it never replaces an active device
+# that holds a different key.
+class InviteCreate(BaseModel):
+    scopes: Optional[List[str]] = Field(None, max_length=8, description="What the joining device receives; default sync, ai, devices.read")
+
+
+class InviteCreated(BaseModel):
+    invite_id: str
+    secret: str
+    expires_at: int
+    scopes: List[str]
+
+
+class InviteStatus(BaseModel):
+    invite_id: str
+    status: str  # pending | used | expired | cancelled
+    expires_at: int
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
+
+
+class InviteRedeem(BaseModel):
+    invite_id: str = Field(min_length=19, max_length=19)
+    secret: str = Field(min_length=16, max_length=64)
+    device_id: str = Field(min_length=1, max_length=100)
+    device_name: str = Field(min_length=1, max_length=80)
+    device_type: str = Field("other", max_length=20)
+    app_id: str = Field(min_length=1, max_length=80)
+    app_version: str = Field("", max_length=40)
+    platform: str = Field("", max_length=40)
+    public_key: str = Field(min_length=40, max_length=200, description="Base64 SubjectPublicKeyInfo (Ed25519 or ECDSA P-256)")
+    signature: str = Field(min_length=40, max_length=200, description="Signature of 'cahangir-invite-redeem:v1\\n{invite_id}\\n{device_id}', base64url")
+
+
+class InviteRedeemed(BaseModel):
+    device_id: str
+    device_name: str
+    api_token: str
+    scopes: List[str]
+
+
+def _invite_hash(secret: str) -> str:
+    return sha256_hex("pi:" + secret)
+
+
+def _expire_invites(conn) -> None:
+    now = now_ms()
+    conn.execute("UPDATE pairing_invites SET status = 'expired' WHERE status = 'pending' AND expires_at <= ?;", (now,))
+    conn.execute("DELETE FROM pairing_invites WHERE created_at < ?;", (now - 30 * 86400_000,))
+
+
+def _invite_row(conn, invite_id: str) -> dict:
+    row = conn.execute("SELECT * FROM pairing_invites WHERE invite_id = ?;", (invite_id[:40],)).fetchone()
+    if not row:
+        raise error(404, "not_found", "Unknown invite.")
+    return dict(row)
+
+
+@router.post("/invites", response_model=InviteCreated)
+def create_invite(req: InviteCreate, owner: OwnerContext = Depends(owner_session)):
+    """The signed-in owner makes a single-use invite for a new device (shown as a QR code on the inviting device)."""
+    scopes = sorted(set(req.scopes)) if req.scopes is not None else sorted(DEFAULT_INVITE_SCOPES)
+    unknown = [x for x in scopes if x not in ALL_SCOPES]
+    if unknown:
+        raise error(422, "bad_scope", f"Unknown scope(s): {', '.join(unknown)}")
+    now = now_ms()
+    invite_id = "pi_" + secrets.token_hex(8)
+    secret = secrets.token_urlsafe(16)  # 128 bits
+    expires = now + config.PAIRING_INVITE_TTL_S * 1000
+    with get_db() as conn:
+        _expire_invites(conn)
+        open_count = conn.execute("SELECT COUNT(*) FROM pairing_invites WHERE status = 'pending';").fetchone()[0]
+        if open_count >= MAX_OPEN_INVITES:
+            raise rate_limited(60, "Too many open invites. Wait a minute or cancel one.")
+        conn.execute(
+            """INSERT INTO pairing_invites (invite_id, secret_hash, scopes, created_by, created_device, status, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, 'pending', ?, ?);""",
+            (invite_id, _invite_hash(secret), ",".join(scopes), owner.actor, owner.device_id or "", now, expires),
+        )
+        audit.record(conn, "invite_created", actor=owner.actor, device_id=owner.device_id, ip=owner.ip,
+                     detail=f"scopes: {', '.join(scopes) or 'none'}")
+    return InviteCreated(invite_id=invite_id, secret=secret, expires_at=expires, scopes=scopes)
+
+
+@router.get("/invites/{invite_id}", response_model=InviteStatus)
+def invite_status(invite_id: str, owner: OwnerContext = Depends(owner_session)):
+    """Lets the inviting device show "joined" as soon as the new device used the invite."""
+    with get_db() as conn:
+        _expire_invites(conn)
+        r = _invite_row(conn, invite_id)
+    return InviteStatus(invite_id=r["invite_id"], status=r["status"], expires_at=r["expires_at"],
+                        device_id=r["used_by"], device_name=r["used_name"])
+
+
+@router.post("/invites/{invite_id}/cancel", response_model=InviteStatus)
+def cancel_invite(invite_id: str, owner: OwnerContext = Depends(owner_session)):
+    with get_db() as conn:
+        _expire_invites(conn)
+        conn.execute("UPDATE pairing_invites SET status = 'cancelled' WHERE invite_id = ? AND status = 'pending';", (invite_id[:40],))
+        r = _invite_row(conn, invite_id)
+    return InviteStatus(invite_id=r["invite_id"], status=r["status"], expires_at=r["expires_at"],
+                        device_id=r["used_by"], device_name=r["used_name"])
+
+
+@router.post("/invites/redeem", response_model=InviteRedeemed)
+def redeem_invite(req: InviteRedeem, request: Request):
+    """Called by the new device (no credential) with the invite from the QR code and its own key; returns its token once."""
+    ip = _client_key(request)
+    wait = _redeem_limiter.blocked(ip)
+    if wait:
+        raise rate_limited(wait)
+    if not _INVITE_ID_RE.match(req.invite_id) or not _ID_RE.match(req.device_id):
+        _redeem_limiter.hit(ip)
+        raise error(422, "bad_request", "Malformed invite or device id.")
+    try:
+        _, alg, der = load_public_key(req.public_key)
+    except KeyError_ as e:
+        raise error(422, "bad_public_key", str(e))
+    message = INVITE_REDEEM_MESSAGE.format(invite_id=req.invite_id, device_id=req.device_id).encode()
+    if not verify_signature(req.public_key, message, req.signature):
+        _redeem_limiter.hit(ip)
+        raise error(401, "bad_signature", "The request is not signed by the joining device's key.")
+    import base64
+    spki = base64.urlsafe_b64encode(der).rstrip(b"=").decode()
+    fp = key_fingerprint(der)
+    now = now_ms()
+    with get_db() as conn:
+        _expire_invites(conn)
+        row = conn.execute("SELECT * FROM pairing_invites WHERE invite_id = ?;", (req.invite_id,)).fetchone()
+        if not row or not secrets.compare_digest(row["secret_hash"], _invite_hash(req.secret)):
+            _redeem_limiter.hit(ip)
+            if row and row["status"] == "pending":
+                conn.execute("UPDATE pairing_invites SET failed_attempts = failed_attempts + 1 WHERE invite_id = ?;", (row["invite_id"],))
+                if row["failed_attempts"] + 1 >= MAX_WRONG_SECRETS:
+                    conn.execute("UPDATE pairing_invites SET status = 'cancelled' WHERE invite_id = ?;", (row["invite_id"],))
+            invalid = True
+        else:
+            invalid = False
+    if invalid:  # raised outside the transaction so the wrong-secret counter is kept
+        raise error(404, "invalid_invite", "This invite is not valid. Show a new one on your connected device.")
+    with get_db() as conn:
+        r = dict(conn.execute("SELECT * FROM pairing_invites WHERE invite_id = ?;", (req.invite_id,)).fetchone())
+        if r["status"] == "expired" or (r["status"] == "pending" and r["expires_at"] <= now):
+            raise error(410, "expired", "This invite expired. Show a new one on your connected device.")
+        if r["status"] != "pending":
+            raise error(409, "already_used", f"This invite was already {r['status']}.")
+        existing = conn.execute("SELECT is_revoked, key_fingerprint FROM devices WHERE device_id = ?;", (req.device_id,)).fetchone()
+        if existing and not existing["is_revoked"] and existing["key_fingerprint"] and existing["key_fingerprint"] != fp:
+            raise error(409, "device_exists", "Another active device already uses this id. Unpair it first.")
+        cur = conn.execute(
+            "UPDATE pairing_invites SET status = 'used', used_at = ?, used_by = ?, used_name = ? "
+            "WHERE invite_id = ? AND status = 'pending' AND expires_at > ? AND secret_hash = ?;",
+            (now, req.device_id, _clean(req.device_name, 80), r["invite_id"], now, r["secret_hash"]),
+        )
+        if cur.rowcount != 1:
+            raise error(409, "already_used", "This invite was just used.")
+        token = f"cg_{secrets.token_urlsafe(32)}"
+        device_type = req.device_type if req.device_type in DEVICE_TYPES else "other"
+        _install_device(conn, {
+            "device_id": req.device_id, "granted_name": None, "device_name": _clean(req.device_name, 80),
+            "platform": _clean(req.platform, 40), "app_version": _clean(req.app_version, 40), "device_type": device_type,
+            "app_id": _clean(req.app_id, 80), "public_key": spki, "key_fingerprint": fp, "key_alg": alg,
+            "granted_scopes": r["scopes"],
+        }, token, paired_via="invite")
+        audit.record(conn, "device_paired", actor="invite", device_id=req.device_id, ip=ip,
+                     detail=f"{_clean(req.device_name, 60)} ({_clean(req.app_id, 40)}) joined with an invite from {r['created_by']}")
+    return InviteRedeemed(device_id=req.device_id, device_name=_clean(req.device_name, 80), api_token=token,
+                          scopes=[x for x in r["scopes"].split(",") if x])

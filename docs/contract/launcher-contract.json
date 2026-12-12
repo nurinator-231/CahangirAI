@@ -48,6 +48,19 @@
      "request": ["device_id", "device_name", "device_type", "app_id", "app_version", "platform", "public_key", "scopes"],
      "response": ["request_id", "secret", "qr_payload", "expires_at", "poll_interval_s", "fingerprint", "fingerprint_short"],
      "errors": {"422": "bad_device_id | bad_public_key | bad_scope", "429": "rate_limited (Retry-After)"}},
+    {"id": "pairing_invite_create", "method": "POST", "path": "/api/pairing/invites", "auth": "owner", "min_server_schema": 6,
+     "request": ["scopes"], "response": ["invite_id", "secret", "expires_at", "scopes"],
+     "errors": {"401": "session_required", "404": "server older than 4.3 (fall back to an address-only join_payload)", "422": "bad_scope", "429": "too many open invites"}},
+    {"id": "pairing_invite_status", "method": "GET", "path": "/api/pairing/invites/{invite_id}", "auth": "owner", "min_server_schema": 6,
+     "request": [], "response": ["invite_id", "status", "expires_at", "device_id", "device_name"],
+     "errors": {"401": "session_required", "404": "not_found"}},
+    {"id": "pairing_invite_cancel", "method": "POST", "path": "/api/pairing/invites/{invite_id}/cancel", "auth": "owner", "min_server_schema": 6,
+     "request": [], "response": ["invite_id", "status", "expires_at"],
+     "errors": {"401": "session_required", "404": "not_found"}},
+    {"id": "pairing_invite_redeem", "method": "POST", "path": "/api/pairing/invites/redeem", "auth": "device_key", "min_server_schema": 6,
+     "request": ["invite_id", "secret", "device_id", "device_name", "device_type", "app_id", "app_version", "platform", "public_key", "signature"],
+     "response": ["device_id", "device_name", "api_token", "scopes"],
+     "errors": {"401": "bad_signature (over 'cahangir-invite-redeem:v1\\n{invite_id}\\n{device_id}')", "404": "invalid_invite", "409": "already_used | device_exists", "410": "expired", "422": "bad_request | bad_public_key", "429": "rate_limited"}},
     {"id": "pairing_claim", "method": "POST", "path": "/api/pairing/requests/{request_id}/claim", "auth": "device_key", "min_server_schema": 5,
      "request": ["timestamp", "signature"], "response": ["status", "expires_at", "device_id", "device_name", "api_token", "scopes"],
      "errors": {"401": "bad_signature (or clock more than 5 min off)", "404": "not_found", "409": "replayed", "429": "rate_limited"}},
@@ -80,6 +93,26 @@
      "note": "A new timetable version: one schedules row plus one weekly event per lesson (schedule_id, valid_from, valid_until, room, teacher). The previous active version with the same title is kept, deactivated; its lessons end the day before.",
      "errors": {"422": "invalid lesson"}}
   ],
+  "join_payload": {
+    "format": "cahangir://join?v=1&u=<server base URL, percent-encoded>[&l=1][&i=<invite_id>&s=<secret>]",
+    "rules": "Shown by a connected device (Devices > Add a device > Invite a phone), scanned by a new one. v = 1; u = the server's base URL, percent-encoded (UTF-8), http or https; l = 1 only when the inviting device was allowed plain http on a home network; i = pi_ + 16 lowercase hex and s = base64url 16-64 chars, both or neither. With i and s the new device redeems the invite (one scan). Without them (server older than 4.3) the new device only learns the address and shows its own pairing QR code for the connected device to scan. The new device asks before connecting to the address. The invite is single-use and expires in about 3 minutes.",
+    "valid": [
+      "cahangir://join?v=1&u=http%3A%2F%2F100.64.0.1%3A8000&i=pi_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv",
+      "cahangir://join?v=1&u=https%3A%2F%2Fhome.example-tailnet.ts.net&i=pi_0123456789abcdef&s=Ab-_EfGhIjKlMnOpQrStUv",
+      "cahangir://join?v=1&u=http%3A%2F%2F192.168.1.5%3A8000&l=1&i=pi_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv",
+      "cahangir://join?v=1&u=http%3A%2F%2F100.64.0.1%3A8000"
+    ],
+    "invalid": [
+      "cahangir://join?v=2&u=http%3A%2F%2F100.64.0.1%3A8000",
+      "cahangir://join?v=1",
+      "cahangir://join?v=1&u=ftp%3A%2F%2F100.64.0.1&i=pi_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv",
+      "cahangir://join?v=1&u=http%3A%2F%2F100.64.0.1%3A8000&i=pi_0123456789abcdef",
+      "cahangir://join?v=1&u=http%3A%2F%2F100.64.0.1%3A8000&i=pr_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv",
+      "cahangir://join?v=1&u=http%3A%2F%2F100.64.0.1%3A8000&i=pi_0123456789abcdef&s=short",
+      "cahangir://pair?v=1&r=pr_0123456789abcdef&s=AbCdEfGhIjKlMnOpQrStUv",
+      "https://example.com/join?v=1&u=x"
+    ]
+  },
   "pairing_payload": {
     "format": "cahangir://pair?v=1&r=<request_id>&s=<secret>&f=<first 16 hex chars of the device key fingerprint>",
     "rules": "Scheme cahangir, host pair, v = 1, r = pr_ + 16 lowercase hex, s = base64url (A-Z a-z 0-9 - _), 16-64 chars, f optional = 16 lowercase hex. Other parameters are ignored. Anything else is not a Cahangir pairing code. The QR never holds a credential.",

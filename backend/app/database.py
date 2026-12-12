@@ -494,8 +494,8 @@ def _apply_migration_v6(conn: sqlite3.Connection):
       Every column comes from entities.py, so a fresh database and a migrated one are identical.
     * Server-only tables: the ingestion inbox (sources), the personal vocabulary and the learning log
       (confirmed corrections only), pending command sessions (multi-turn clarification),
-      planning settings (waking windows) and integration state (calendar sync tokens, encrypted
-      OAuth tokens).
+      planning settings (waking windows), integration state (calendar sync tokens, encrypted
+      OAuth tokens) and pairing invites (an owner-made, single-use QR invite a new device scans to join).
     Rollback: an older backend ignores the new columns and tables; nothing it reads changed."""
     from app.entities import ENTITIES, create_table_sql, sql_type
 
@@ -576,6 +576,21 @@ def _apply_migration_v6(conn: sqlite3.Connection):
             value_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS pairing_invites (
+            invite_id TEXT PRIMARY KEY,        -- pi_<16 hex>; the QR code carries it with the secret
+            secret_hash TEXT NOT NULL,         -- sha256("pi:" + secret); the secret itself is never stored
+            scopes TEXT NOT NULL,              -- what the joining device receives
+            created_by TEXT NOT NULL,          -- the owner session that made it (audit)
+            created_device TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL,              -- pending | used | expired | cancelled
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER,
+            used_by TEXT,                      -- device_id that joined with it
+            used_name TEXT,
+            failed_attempts INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_pairing_invites_status ON pairing_invites(status, expires_at);
         CREATE TABLE IF NOT EXISTS integration_state (
             provider TEXT PRIMARY KEY,         -- google_calendar | gmail
             status TEXT NOT NULL DEFAULT 'not_connected',

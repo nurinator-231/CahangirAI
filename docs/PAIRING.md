@@ -75,6 +75,17 @@ Signed messages (UTF-8, `\n` separators): claim `cahangir-pairing-claim:v1\n<req
 key token `cahangir-key-token:v1\n<device_id>\n<nonce>`. Signatures: Ed25519 raw (64 bytes) or ECDSA P-256 / SHA-256
 DER, base64url.
 
+### 3a. Join invites (4.3.0): the reverse direction, one scan
+
+For adding a phone without typing the server address: on a connected launcher the owner signs in and taps
+Devices › Add a device › **Invite a phone**. The server makes a single-use invite (`pi_…` + 128-bit secret, ~3 min);
+the launcher shows `cahangir://join?v=1&u=<server URL>&i=<invite>&s=<secret>` as a QR code. The new launcher scans it
+(Devices › Scan invite), shows the server address and asks before joining, then calls `POST /api/pairing/invites/redeem`
+with its own public key and a signature over `cahangir-invite-redeem:v1\n{invite_id}\n{device_id}`. The token is
+returned once. The invite is a short-lived bearer invite (like a pairing code), so the launcher says "show it only to
+your own phone". On a 4.2.0 server the launcher falls back to an address-only code (no `i`/`s`): the new phone learns
+the address and shows its own pairing QR code, which the connected phone then scans (two scans, nothing typed).
+
 ## 4. API summary
 
 Public (no credential, rate limited): `GET /api/account/status`, `POST /api/account/login`,

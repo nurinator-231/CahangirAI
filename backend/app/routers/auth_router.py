@@ -236,6 +236,7 @@ def capabilities(device_id: str = Depends(verify_device_token)):
             "token_rotation": True,
             "pairing_codes": True,
             "qr_pairing": True,
+            "pairing_invites": True,
             "owner_account": owner,
             "idempotency_keys": True,
             "ai_chat": ai,

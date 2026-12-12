@@ -961,6 +961,212 @@
     "title": "ImpactRequest",
     "type": "object"
    },
+   "InviteCreate": {
+    "properties": {
+     "scopes": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 8,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "What the joining device receives; default sync, ai, devices.read",
+      "title": "Scopes"
+     }
+    },
+    "title": "InviteCreate",
+    "type": "object"
+   },
+   "InviteCreated": {
+    "properties": {
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "invite_id": {
+      "title": "Invite Id",
+      "type": "string"
+     },
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Scopes",
+      "type": "array"
+     },
+     "secret": {
+      "title": "Secret",
+      "type": "string"
+     }
+    },
+    "required": [
+     "invite_id",
+     "secret",
+     "expires_at",
+     "scopes"
+    ],
+    "title": "InviteCreated",
+    "type": "object"
+   },
+   "InviteRedeem": {
+    "properties": {
+     "app_id": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "App Id",
+      "type": "string"
+     },
+     "app_version": {
+      "default": "",
+      "maxLength": 40,
+      "title": "App Version",
+      "type": "string"
+     },
+     "device_id": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Device Id",
+      "type": "string"
+     },
+     "device_name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Device Name",
+      "type": "string"
+     },
+     "device_type": {
+      "default": "other",
+      "maxLength": 20,
+      "title": "Device Type",
+      "type": "string"
+     },
+     "invite_id": {
+      "maxLength": 19,
+      "minLength": 19,
+      "title": "Invite Id",
+      "type": "string"
+     },
+     "platform": {
+      "default": "",
+      "maxLength": 40,
+      "title": "Platform",
+      "type": "string"
+     },
+     "public_key": {
+      "description": "Base64 SubjectPublicKeyInfo (Ed25519 or ECDSA P-256)",
+      "maxLength": 200,
+      "minLength": 40,
+      "title": "Public Key",
+      "type": "string"
+     },
+     "secret": {
+      "maxLength": 64,
+      "minLength": 16,
+      "title": "Secret",
+      "type": "string"
+     },
+     "signature": {
+      "description": "Signature of 'cahangir-invite-redeem:v1\\n{invite_id}\\n{device_id}', base64url",
+      "maxLength": 200,
+      "minLength": 40,
+      "title": "Signature",
+      "type": "string"
+     }
+    },
+    "required": [
+     "invite_id",
+     "secret",
+     "device_id",
+     "device_name",
+     "app_id",
+     "public_key",
+     "signature"
+    ],
+    "title": "InviteRedeem",
+    "type": "object"
+   },
+   "InviteRedeemed": {
+    "properties": {
+     "api_token": {
+      "title": "Api Token",
+      "type": "string"
+     },
+     "device_id": {
+      "title": "Device Id",
+      "type": "string"
+     },
+     "device_name": {
+      "title": "Device Name",
+      "type": "string"
+     },
+     "scopes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Scopes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "device_id",
+     "device_name",
+     "api_token",
+     "scopes"
+    ],
+    "title": "InviteRedeemed",
+    "type": "object"
+   },
+   "InviteStatus": {
+    "properties": {
+     "device_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Id"
+     },
+     "device_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Name"
+     },
+     "expires_at": {
+      "title": "Expires At",
+      "type": "integer"
+     },
+     "invite_id": {
+      "title": "Invite Id",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "invite_id",
+     "status",
+     "expires_at"
+    ],
+    "title": "InviteStatus",
+    "type": "object"
+   },
    "KeyChallengeRequest": {
     "properties": {
      "device_id": {
@@ -7338,6 +7544,321 @@
      }
     },
     "summary": "Inspect",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
+  "/api/pairing/invites": {
+   "post": {
+    "description": "The signed-in owner makes a single-use invite for a new device (shown as a QR code on the inviting device).",
+    "operationId": "create_invite_api_pairing_invites_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InviteCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InviteCreated"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Invite",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
+  "/api/pairing/invites/redeem": {
+   "post": {
+    "description": "Called by the new device (no credential) with the invite from the QR code and its own key; returns its token once.",
+    "operationId": "redeem_invite_api_pairing_invites_redeem_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InviteRedeem"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InviteRedeemed"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Redeem Invite",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
+  "/api/pairing/invites/{invite_id}": {
+   "get": {
+    "description": "Lets the inviting device show \"joined\" as soon as the new device used the invite.",
+    "operationId": "invite_status_api_pairing_invites__invite_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "invite_id",
+      "required": true,
+      "schema": {
+       "title": "Invite Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InviteStatus"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Invite Status",
+    "tags": [
+     "Device pairing"
+    ]
+   }
+  },
+  "/api/pairing/invites/{invite_id}/cancel": {
+   "post": {
+    "operationId": "cancel_invite_api_pairing_invites__invite_id__cancel_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "invite_id",
+      "required": true,
+      "schema": {
+       "title": "Invite Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InviteStatus"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Cancel Invite",
     "tags": [
      "Device pairing"
     ]
