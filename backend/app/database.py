@@ -10,7 +10,7 @@ from app.config import BACKUP_DIR, DB_PATH
 
 logger = logging.getLogger("cahangir.db")
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 7
 
 
 def now_ms() -> int:
@@ -121,6 +121,9 @@ def init_db():
         if version < 6:
             _apply_migration_v6(conn)
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (6, ?);", (now_ms(),))
+        if version < 7:
+            _apply_migration_v7(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (7, ?);", (now_ms(),))
 
 
 def _columns(conn, table):
@@ -601,5 +604,49 @@ def _apply_migration_v6(conn: sqlite3.Connection):
             last_error TEXT,
             updated_at INTEGER NOT NULL
         );
+        """
+    )
+
+
+def _apply_migration_v7(conn: sqlite3.Connection):
+    """v7 (smart schedule): purely additive.
+
+    * Synced: a new goals table and a nullable tasks.goal_id (from entities.py, like v6).
+    * Server-only: smart_phrases (what the user taught the assistant) and smart_archive (one line per
+      temporary reminder or event that is over; the row itself is then removed from the active lists).
+    Rollback: an older backend ignores the new column and tables."""
+    from app.entities import ENTITIES, create_table_sql, sql_type
+
+    existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table';")}
+    for name, spec in ENTITIES.items():
+        if name not in existing:
+            conn.execute(create_table_sql(name, spec))
+        for fname, f in spec.fields.items():
+            _add_column(conn, name, f"{fname} {sql_type(f)}")
+        _add_column(conn, name, "server_rev INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, name, "origin_device TEXT NOT NULL DEFAULT ''")
+        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{name}_rev ON {name}(server_rev);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id);")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS smart_phrases (
+            id TEXT PRIMARY KEY,
+            phrase TEXT NOT NULL,              -- what the user says
+            phrase_folded TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,                -- alias (run `target` as the command) | answer (reply with `target`)
+            target TEXT NOT NULL,
+            uses INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS smart_archive (
+            id TEXT PRIMARY KEY,
+            entity TEXT NOT NULL,              -- reminders | events
+            ref TEXT NOT NULL,                 -- the archived row's id
+            day TEXT NOT NULL,                 -- YYYY-MM-DD it happened (local)
+            line TEXT NOT NULL,                -- one compact line, e.g. "Fizika imtahanı 09:00"
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_smart_archive_day ON smart_archive(day);
         """
     )

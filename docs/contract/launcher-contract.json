@@ -23,7 +23,7 @@
     {"id": "unpair", "method": "POST", "path": "/api/auth/unpair", "auth": "device", "request": [], "response": ["success", "device_id", "reminders_released"], "errors": {"401": "unknown", "403": "revoked"}},
     {"id": "health", "method": "GET", "path": "/api/health", "auth": "none", "request": [], "response": ["status", "version", "schema_version"], "errors": {}},
     {"id": "sync", "method": "POST", "path": "/api/sync", "auth": "device",
-     "request": ["device_id", "since_rev", "tasks", "reminders", "events", "plan_blocks", "birthdays", "holidays", "schedules"],
+     "request": ["device_id", "since_rev", "tasks", "reminders", "events", "plan_blocks", "birthdays", "holidays", "schedules", "goals"],
      "response": ["success", "protocol", "server_rev", "server_timestamp", "has_more", "acks", "conflicts", "rejected", "delta"],
      "errors": {"401": "unknown", "403": "revoked", "413": "more than 5000 items: send in batches", "422": "invalid body"}},
     {"id": "devices", "method": "GET", "path": "/api/devices", "auth": "device", "request": [],
@@ -91,7 +91,21 @@
     {"id": "timetable_confirm", "method": "POST", "path": "/api/sources/timetable-confirm", "auth": "device", "min_server_schema": 6,
      "request": ["title", "lessons", "semester_start", "semester_end"], "response": ["schedule", "events", "replaced"],
      "note": "A new timetable version: one schedules row plus one weekly event per lesson (schedule_id, valid_from, valid_until, room, teacher). The previous active version with the same title is kept, deactivated; its lessons end the day before.",
-     "errors": {"422": "invalid lesson"}}
+     "errors": {"422": "invalid lesson"}},
+    {"id": "smart_today", "method": "GET", "path": "/api/smart/today", "auth": "device", "min_server_schema": 7, "request": [],
+     "response": ["date", "availability", "items", "suggestions", "goals", "learning", "upcoming"],
+     "note": "Query date=YYYY-MM-DD, timezone. suggestions[]: start, end, minutes, kind (review | sport | focus | deep), goal_id, title, reason. The launcher computes the same suggestions offline with planner.js suggestFreeTime; this is enrichment only."},
+    {"id": "smart_ask", "method": "POST", "path": "/api/smart/ask", "auth": "device", "min_server_schema": 7,
+     "request": ["text", "channel", "session_id", "timezone"], "response": ["status", "message"],
+     "note": "Same reply shape as assistant_command. New intents: when, free_at, now, next, suggest, goals, learned, running_late, starts_in, day_change, teach, taught_answer. teachable=true marks a reply the user can teach."},
+    {"id": "smart_teach", "method": "POST", "path": "/api/smart/teach", "auth": "device", "min_server_schema": 7,
+     "request": ["phrase", "meaning", "kind"], "response": ["id", "phrase", "kind", "target"]},
+    {"id": "smart_work_hours", "method": "PUT", "path": "/api/smart/work-hours", "auth": "device", "min_server_schema": 7,
+     "request": ["weekdays", "start", "end", "title", "timezone"], "response": ["events", "work_hours"],
+     "note": "Work hours are weekly BUSY events with source = work; they sync like timetable lessons."},
+    {"id": "smart_day_override", "method": "POST", "path": "/api/smart/day-override", "auth": "device", "min_server_schema": 7,
+     "request": ["date", "mode", "at", "minutes", "scope", "timezone"], "response": ["changed"],
+     "note": "mode: until | leave_at | extend | skip | reset; scope: work | university | all. Stored as events.exceptions (moved / cancelled), so every device computes the changed day offline."}
   ],
   "join_payload": {
     "format": "cahangir://join?v=1&u=<server base URL, percent-encoded>[&l=1][&i=<invite_id>&s=<secret>]",
@@ -131,7 +145,7 @@
   "entities": {
     "tasks": ["id", "title", "description", "category", "priority", "deadline", "estimated_minutes", "status", "completed_at", "source", "created_at", "updated_at", "deleted", "server_rev", "origin_device",
               "difficulty", "energy", "parent_id", "depends_on", "sort_order", "actual_minutes", "estimate_source", "parse_confidence",
-              "earliest_start", "preferred_time", "confirmation", "external_id", "source_ref"],
+              "earliest_start", "preferred_time", "confirmation", "external_id", "source_ref", "goal_id"],
     "events": ["id", "title", "start_at", "end_at", "all_day", "location", "recurrence", "notes", "source", "confirmed", "created_at", "updated_at", "deleted", "server_rev", "origin_device",
                "time_behavior", "participation", "participants", "external_id", "external_etag", "source_ref", "schedule_id", "valid_from", "valid_until", "exceptions", "room", "teacher"],
     "plan_blocks": ["id", "task_id", "start_at", "end_at", "status", "locked", "reason", "actual_start", "actual_end", "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
@@ -143,6 +157,8 @@
                  "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
     "schedules": ["id", "title", "kind", "semester_start", "semester_end", "version", "active", "replaces", "source", "source_ref", "notes",
                   "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
+    "goals": ["id", "title", "category", "weekly_minutes", "deadline", "priority", "active", "subject", "color", "notes",
+              "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
     "memories": ["id", "category", "fact_text", "source", "created_at", "updated_at", "deleted", "server_rev"]
   },
   "sync_semantics": {
@@ -155,7 +171,8 @@
     "idempotency": "Sync pushes are idempotent (identical content = no-op). REST mutations accept Idempotency-Key.",
     "new_entities": "A launcher version that starts syncing more entity types restarts from since_rev=0 once (pending local edits are kept), so rows created earlier arrive.",
     "schema_4_fields": "tasks.difficulty..parse_confidence and plan_blocks.actual_start/actual_end exist from server schema 4; a schema-3 server ignores them (unknown keys are ignored), so min_server_schema stays 3.",
-    "schema_6": "Server schema 6 adds birthdays, holidays and schedules (synced like tasks) and optional columns on tasks, events and reminders. events.time_behavior: BUSY blocks time; ALL_DAY_INFO and FREE never block; OPTIONAL_BUSY blocks only when participation = going; null keeps the old rule (timed events block, all-day events do not). A schema-5 server ignores the new arrays, so rows the launcher made for them stay pending (never lost) until the server is upgraded; the launcher restarts from since_rev=0 once (see new_entities), and keeps its offline paths when the new endpoints answer 404."
+    "schema_6": "Server schema 6 adds birthdays, holidays and schedules (synced like tasks) and optional columns on tasks, events and reminders. events.time_behavior: BUSY blocks time; ALL_DAY_INFO and FREE never block; OPTIONAL_BUSY blocks only when participation = going; null keeps the old rule (timed events block, all-day events do not). A schema-5 server ignores the new arrays, so rows the launcher made for them stay pending (never lost) until the server is upgraded; the launcher restarts from since_rev=0 once (see new_entities), and keeps its offline paths when the new endpoints answer 404.",
+    "schema_7": "Server schema 7 (smart schedule) adds goals (synced like tasks) and tasks.goal_id. A schema-6 server ignores the goals array and the new column, so goal rows stay pending on the phone until the server is upgraded; the smart_* endpoints answer 404 there and the launcher keeps its offline answers."
   },
   "reminder_ownership": {
     "field": "reminders.notify_devices: JSON array of device ids, or null (not assigned).",

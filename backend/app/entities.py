@@ -34,6 +34,7 @@ TASK_STATUS = ("todo", "in_progress", "done", "cancelled")
 BLOCK_STATUS = ("proposed", "confirmed", "done", "skipped")
 REMINDER_KINDS = ("custom", "deadline", "task", "event", "timer", "birthday", "holiday", "lesson")
 ENERGY = ("low", "medium", "high")
+GOAL_CATEGORIES = ("study", "cyber", "sport", "growth", "work", "health", "general")
 # How a calendar entry affects the user's available time (schema v6). NULL on events = legacy rule:
 # all-day entries are information, timed entries are busy (exactly what planner.js always did).
 TIME_BEHAVIOR = ("BUSY", "ALL_DAY_INFO", "OPTIONAL_BUSY", "FREE")
@@ -122,6 +123,8 @@ ENTITIES: Dict[str, EntitySpec] = {
             "confirmation": F("text", None, nullable=True, choices=CONFIRMATION),  # NULL = made by the user directly
             "external_id": F("text", None, nullable=True, max_len=300),  # e.g. gmail:<message id>
             "source_ref": F("text", None, nullable=True, max_len=100),  # ingestion source id (provenance)
+            # Schema v7: the weekly goal this work counts for (smart schedule).
+            "goal_id": F("text", None, nullable=True, max_len=100),
         },
     ),
     "events": EntitySpec(
@@ -220,6 +223,23 @@ ENTITIES: Dict[str, EntitySpec] = {
             "replaces": F("text", None, nullable=True, max_len=100),  # previous version's id
             "source": F("text", "user", max_len=50),
             "source_ref": F("text", None, nullable=True, max_len=100),
+            "notes": F("text", "", max_len=4000),
+        },
+    ),
+    "goals": EntitySpec(
+        # Schema v7 (smart schedule): a weekly goal such as cyber security study or physics exam prep.
+        # Free time is offered to the goals with the most minutes still missing this week.
+        id_prefix="gol",
+        fields={
+            "user_id": F("text", "default"),
+            "title": F("text", "", max_len=300),
+            "category": F("text", "study", choices=GOAL_CATEGORIES),
+            "weekly_minutes": F("int", 0),
+            "deadline": F("int", None, nullable=True),  # exam or target day (epoch ms); raises urgency in the last 14 days
+            "priority": F("text", "medium", choices=PRIORITIES),
+            "active": F("flag", 1),
+            "subject": F("text", None, nullable=True, max_len=100),  # subject key override; NULL = from the title
+            "color": F("text", None, nullable=True, max_len=20),
             "notes": F("text", "", max_len=4000),
         },
     ),

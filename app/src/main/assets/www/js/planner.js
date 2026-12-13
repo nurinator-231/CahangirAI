@@ -1028,9 +1028,123 @@
     return { ratio: round2(clamp(1 + (median - 1) * weight, 0.5, 2.5)), samples: r.length };
   }
 
+  // ---- Smart schedule (mirrors backend/app/intelligence/smart; fixture: fixtures/smart.json) ----
+  var AZ_FOLD = { 'ə': 'e', 'ı': 'i', 'ö': 'o', 'ü': 'u', 'ş': 's', 'ç': 'c', 'ğ': 'g' };
+  /** Lowercase + Azerbaijani/accent folding, one character per character (backend fold()). */
+  function foldAz(s) {
+    return String(s || '').replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase().split('').map(function (ch) {
+      if (AZ_FOLD[ch]) return AZ_FOLD[ch];
+      if (ch.charCodeAt(0) > 127 && typeof ch.normalize === 'function') { var b = ch.normalize('NFKD').charAt(0); return b.charCodeAt(0) < 128 ? b : ch; }
+      return ch;
+    }).join('');
+  }
+  var SUBJECT_GENERIC = ('imtahan imtahani imtahanina imtahana hazirliq hazirlasmaq hazirlas tapsiriq tapsirigi ders dersi derse dersin ' +
+    'oxu oxumaq oxumaliyam temrin tekrar tekrari ev isi yazmaq etmek uzre ucun ile ve bir yeni son sabah bugun gun hefte ' +
+    'arasdirma arasdirmasi mesele meseleler test testi quiz seminar muhazire laboratoriya exam the and for study studying review ' +
+    'homework prep preparation practice read reading lecture lesson class task session work with final midterm').split(' ');
+  var SUBJECT_SUFFIXES = ['sinin', 'sinden', 'nin', 'nun', 'dan', 'den', 'nan', 'nen', 'ya', 'ye', 'na', 'ne', 'da', 'de', 'ni', 'nu', 'si', 'su', 'in', 'un'];
+  /** "Fizika imtahanına hazırlıq" -> "fizika": the first meaningful word, one case ending removed. */
+  function subjectKey(title) {
+    var words = foldAz(title).match(/[a-z0-9]+/g) || [];
+    for (var i = 0; i < words.length; i++) {
+      var w = words[i];
+      if (w.length < 3 || /^\d+$/.test(w) || SUBJECT_GENERIC.indexOf(w) >= 0) continue;
+      for (var k = 0; k < SUBJECT_SUFFIXES.length; k++) {
+        var x = SUBJECT_SUFFIXES[k];
+        if (w.slice(-x.length) === x && w.length - x.length >= 4) return w.slice(0, -x.length);
+      }
+      return w;
+    }
+    return '';
+  }
+
+  /**
+   * learnedRatio with a subject tier first: the same subject (2+ samples, full weight from 6) beats the
+   * category (3+), which beats everything (3+). History entries may carry `subject` or `title`.
+   */
+  function learnedRatioFor(history, category, subject) {
+    function pick(match, need, full) {
+      var r = (history || []).filter(function (h) { return h && h.estimated_minutes > 0 && h.actual_minutes > 0 && match(h); })
+        .slice(-20).map(function (h) { return h.actual_minutes / h.estimated_minutes; }).sort(function (a, b) { return a - b; });
+      if (r.length < need) return null;
+      var median = r.length % 2 ? r[(r.length - 1) / 2] : (r[r.length / 2 - 1] + r[r.length / 2]) / 2;
+      return { ratio: round2(clamp(1 + (median - 1) * Math.min(1, r.length / full), 0.5, 2.5)), samples: r.length };
+    }
+    var got;
+    if (subject) {
+      got = pick(function (h) { return (h.subject || subjectKey(h.title)) === subject; }, 2, 6);
+      if (got) { got.level = 'subject'; return got; }
+    }
+    if (category) {
+      got = pick(function (h) { return h.category === category; }, 3, 10);
+      if (got) { got.level = 'category'; return got; }
+    }
+    got = pick(function () { return true; }, 3, 10);
+    if (got) got.level = 'all';
+    return got;
+  }
+
+  var GOAL_PRIORITY_WEIGHT = { urgent: 1.6, high: 1.3, medium: 1, low: 0.7 };
+  var DEFAULT_GOALS = [
+    { id: 'default_sport', title: 'İdman', category: 'sport', weekly_minutes: 150, done_minutes: 0 },
+    { id: 'default_growth', title: 'Özünüinkişaf (oxu)', category: 'growth', weekly_minutes: 120, done_minutes: 0 }
+  ];
+  function goalScore(g, now) {
+    var remaining = Math.max(0, (g.weekly_minutes || 0) - (g.done_minutes || 0)), urg = 1;
+    if (g.deadline && g.deadline >= now) { var days = (g.deadline - now) / DAY; if (days <= 14) urg = 1 + (14 - days) / 7; }
+    return remaining * urg * (GOAL_PRIORITY_WEIGHT[g.priority || 'medium'] || 1);
+  }
+  /**
+   * Split free time by its length (backend slots.py): <15 nothing, 15-29 review (<=25), 30-49 sport when a
+   * sport goal needs time else a 25 min review, 50-99 a 50 min focus, >=100 90 min deep work; a goal that
+   * already got a block today ranks lower and gets at most 3 blocks a day; 10 minutes
+   * stay free after a block and the rest is filled the same way. free [{start,end}], goals with
+   * weekly_minutes, done_minutes, deadline, priority. Suggestions only; nothing is saved.
+   */
+  function suggestFreeTime(free, goals, now) {
+    var pool = (goals && goals.length ? goals : DEFAULT_GOALS).filter(function (g) { return g.active === undefined || g.active === null || !!g.active; })
+      .map(function (g) { return Object.assign({}, g); });
+    var out = [], used = {};
+    function top(sport) {
+      var ranked = pool.slice().sort(function (a, b) {
+        var d = goalScore(b, now) / (1 + (used[String(b.id)] || 0)) - goalScore(a, now) / (1 + (used[String(a.id)] || 0));
+        return d !== 0 ? d : (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+      });
+      for (var i = 0; i < ranked.length; i++) {
+        var g = ranked[i];
+        if (goalScore(g, now) <= 0 || (used[String(g.id)] || 0) >= 3) continue;
+        if (sport === null || (g.category === 'sport') === sport) return g;
+      }
+      return null;
+    }
+    function place(start, minutes) {
+      if (minutes < 15 || out.length >= 8) return;
+      var g = null, kind = '', d = 0;
+      if (minutes >= 100) { g = top(false) || top(null); kind = 'deep'; d = 90; }
+      else if (minutes >= 50) { g = top(false) || top(null); kind = 'focus'; d = 50; }
+      else if (minutes >= 30) {
+        g = top(true);
+        if (g) { kind = 'sport'; d = Math.min(45, minutes - minutes % 5); } else { g = top(false); kind = 'review'; d = 25; }
+      } else { g = top(false); kind = 'review'; d = Math.min(25, minutes - minutes % 5); }
+      if (!g || d <= 0) return;
+      if ((kind === 'deep' || kind === 'focus') && g.category === 'sport') { kind = 'sport'; d = Math.min(d, 60); }
+      out.push({ start: start, end: start + d * MIN, minutes: d, kind: kind, goal_id: g.id, title: kind === 'review' ? 'Təkrar: ' + g.title : g.title });
+      g.done_minutes = (g.done_minutes || 0) + d;
+      used[String(g.id)] = (used[String(g.id)] || 0) + 1;
+      var rest = minutes - d - 10;
+      if (rest >= 15) place(start + (d + 10) * MIN, rest);
+    }
+    (free || []).slice().sort(function (a, b) { return a.start - b.start; }).forEach(function (iv) {
+      var s = Math.max(iv.start, now);
+      s = s + ((5 * MIN - (s % (5 * MIN))) % (5 * MIN));
+      if (iv.end - s >= 15 * MIN) place(s, Math.floor((iv.end - s) / MIN));
+    });
+    return out;
+  }
+
   /** Duration estimate with a range. An explicit estimate is kept; a learned correction is only suggested. */
   function estimateDuration(t, history, difficulty) {
-    var learned = learnedRatio(history, t.category) || learnedRatio(history, null);
+    var learned = learnedRatioFor(history, t.category, subjectKey(t.title));
     if (t.estimated_minutes > 0) {
       var e = t.estimated_minutes;
       var out = { minutes: e, min: roundTo(e * 0.8, 5), max: roundTo(e * 1.3, 5), confidence: 0.9, source: 'explicit' };
@@ -1358,6 +1472,8 @@
     fmtMinutes: fmtMinutes, fmtClock: fmtClock, blocksTime: blocksTime, windowFor: windowFor, sod: sod, addDays: addDays, blockId: blockId, eventEnd: eventEnd, MIN: MIN, HOUR: HOUR, DAY: DAY,
     // Task intelligence and the schedule engine (Phases 2-3)
     PLAN_PREFS: PLAN_PREFS, classifyDifficulty: classifyDifficulty, learnedRatio: learnedRatio, estimateDuration: estimateDuration,
+    // Smart schedule (same rules as backend app/intelligence/smart)
+    foldAz: foldAz, subjectKey: subjectKey, learnedRatioFor: learnedRatioFor, goalScore: goalScore, suggestFreeTime: suggestFreeTime,
     priorityScore: priorityScore, explainPriority: explainPriority, decompose: decompose, analyzeTask: analyzeTask,
     evaluate: evaluate, capacityReport: capacityReport, plan: plan, replan: replan, detectIntent: detectIntent
   };

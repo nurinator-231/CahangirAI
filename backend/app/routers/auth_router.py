@@ -239,6 +239,7 @@ def capabilities(device_id: str = Depends(verify_device_token)):
             "pairing_invites": True,
             "owner_account": owner,
             "idempotency_keys": True,
+            "smart_schedule": True,
             "ai_chat": ai,
             "ai_parse": ai,
             "google_oauth": False,

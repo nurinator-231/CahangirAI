@@ -1,0 +1,365 @@
+{
+ "_note": "Smart schedule rules shared by backend/app/intelligence/smart and planner.js. Both test suites run these cases; regenerate expectations only when a rule changes on purpose.",
+ "subjects": [
+  {
+   "title": "Fizika imtahanına hazırlıq",
+   "expected": "fizika"
+  },
+  {
+   "title": "Fizikadan ev tapşırığı",
+   "expected": "fizika"
+  },
+  {
+   "title": "Kiber təhlükəsizlik araşdırması",
+   "expected": "kiber"
+  },
+  {
+   "title": "Physics homework",
+   "expected": "physics"
+  },
+  {
+   "title": "İngilis dili",
+   "expected": "ingilis"
+  },
+  {
+   "title": "Riyaziyyatın təkrarı",
+   "expected": "riyaziyyat"
+  },
+  {
+   "title": "imtahan hazırlıq",
+   "expected": ""
+  },
+  {
+   "title": "ÇƏRŞƏNBƏ seminarı",
+   "expected": "cersenbe"
+  },
+  {
+   "title": "Linux 101 lab",
+   "expected": "linux"
+  },
+  {
+   "title": "Ədəbiyyat",
+   "expected": "edebiyyat"
+  }
+ ],
+ "ratio_history": [
+  {
+   "subject": "fizika",
+   "category": "study",
+   "estimated_minutes": 60,
+   "actual_minutes": 90
+  },
+  {
+   "subject": "fizika",
+   "category": "study",
+   "estimated_minutes": 60,
+   "actual_minutes": 90
+  },
+  {
+   "subject": "tarix",
+   "category": "study",
+   "estimated_minutes": 60,
+   "actual_minutes": 30
+  },
+  {
+   "subject": "tarix",
+   "category": "study",
+   "estimated_minutes": 60,
+   "actual_minutes": 30
+  },
+  {
+   "subject": "tarix",
+   "category": "study",
+   "estimated_minutes": 60,
+   "actual_minutes": 30
+  },
+  {
+   "subject": "tarix",
+   "category": "study",
+   "estimated_minutes": 60,
+   "actual_minutes": 30
+  },
+  {
+   "subject": "",
+   "category": "work",
+   "estimated_minutes": 30,
+   "actual_minutes": 45
+  },
+  {
+   "subject": "",
+   "category": "work",
+   "estimated_minutes": 30,
+   "actual_minutes": 45
+  },
+  {
+   "subject": "",
+   "category": "work",
+   "estimated_minutes": 30,
+   "actual_minutes": 45
+  }
+ ],
+ "ratio_cases": [
+  {
+   "category": "study",
+   "subject": "fizika",
+   "expected": {
+    "ratio": 1.17,
+    "samples": 2,
+    "level": "subject"
+   }
+  },
+  {
+   "category": "study",
+   "subject": "tarix",
+   "expected": {
+    "ratio": 0.67,
+    "samples": 4,
+    "level": "subject"
+   }
+  },
+  {
+   "category": "study",
+   "subject": "kimya",
+   "expected": {
+    "ratio": 0.7,
+    "samples": 6,
+    "level": "category"
+   }
+  },
+  {
+   "category": "work",
+   "subject": "",
+   "expected": {
+    "ratio": 1.15,
+    "samples": 3,
+    "level": "category"
+   }
+  },
+  {
+   "category": null,
+   "subject": "yox",
+   "expected": {
+    "ratio": 1.45,
+    "samples": 9,
+    "level": "all"
+   }
+  },
+  {
+   "category": "health",
+   "subject": "",
+   "expected": {
+    "ratio": 1.45,
+    "samples": 9,
+    "level": "all"
+   }
+  }
+ ],
+ "slot_cases": [
+  {
+   "name": "exam week mixes subjects",
+   "now": {
+    "$local": "2031-05-12T08:00"
+   },
+   "free": [
+    {
+     "start": {
+      "$local": "2031-05-12T09:00"
+     },
+     "end": {
+      "$local": "2031-05-12T09:10"
+     }
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T10:00"
+     },
+     "end": {
+      "$local": "2031-05-12T10:20"
+     }
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T12:00"
+     },
+     "end": {
+      "$local": "2031-05-12T12:40"
+     }
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T14:00"
+     },
+     "end": {
+      "$local": "2031-05-12T15:00"
+     }
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T17:00"
+     },
+     "end": {
+      "$local": "2031-05-12T20:00"
+     }
+    }
+   ],
+   "goals": [
+    {
+     "id": "g_fiz",
+     "title": "Fizika imtahanı",
+     "category": "study",
+     "weekly_minutes": 600,
+     "done_minutes": 0,
+     "deadline": {
+      "$local": "2031-05-16T09:00"
+     },
+     "priority": "high"
+    },
+    {
+     "id": "g_cyb",
+     "title": "Kiber təhlükəsizlik",
+     "category": "cyber",
+     "weekly_minutes": 300,
+     "done_minutes": 120
+    },
+    {
+     "id": "g_sport",
+     "title": "İdman",
+     "category": "sport",
+     "weekly_minutes": 150,
+     "done_minutes": 0
+    }
+   ],
+   "expected": [
+    {
+     "start": {
+      "$local": "2031-05-12T10:00"
+     },
+     "end": {
+      "$local": "2031-05-12T10:20"
+     },
+     "minutes": 20,
+     "kind": "review",
+     "goal_id": "g_fiz",
+     "title": "Təkrar: Fizika imtahanı"
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T12:00"
+     },
+     "end": {
+      "$local": "2031-05-12T12:40"
+     },
+     "minutes": 40,
+     "kind": "sport",
+     "goal_id": "g_sport",
+     "title": "İdman"
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T14:00"
+     },
+     "end": {
+      "$local": "2031-05-12T14:50"
+     },
+     "minutes": 50,
+     "kind": "focus",
+     "goal_id": "g_fiz",
+     "title": "Fizika imtahanı"
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T17:00"
+     },
+     "end": {
+      "$local": "2031-05-12T18:30"
+     },
+     "minutes": 90,
+     "kind": "deep",
+     "goal_id": "g_fiz",
+     "title": "Fizika imtahanı"
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T18:40"
+     },
+     "end": {
+      "$local": "2031-05-12T19:30"
+     },
+     "minutes": 50,
+     "kind": "focus",
+     "goal_id": "g_cyb",
+     "title": "Kiber təhlükəsizlik"
+    },
+    {
+     "start": {
+      "$local": "2031-05-12T19:40"
+     },
+     "end": {
+      "$local": "2031-05-12T20:00"
+     },
+     "minutes": 20,
+     "kind": "review",
+     "goal_id": "g_cyb",
+     "title": "Təkrar: Kiber təhlükəsizlik"
+    }
+   ]
+  },
+  {
+   "name": "defaults without goals, now inside a free slot",
+   "now": {
+    "$local": "2031-05-12T18:07"
+   },
+   "free": [
+    {
+     "start": {
+      "$local": "2031-05-12T17:00"
+     },
+     "end": {
+      "$local": "2031-05-12T19:00"
+     }
+    }
+   ],
+   "goals": [],
+   "expected": [
+    {
+     "start": {
+      "$local": "2031-05-12T18:10"
+     },
+     "end": {
+      "$local": "2031-05-12T19:00"
+     },
+     "minutes": 50,
+     "kind": "focus",
+     "goal_id": "default_growth",
+     "title": "Özünüinkişaf (oxu)"
+    }
+   ]
+  },
+  {
+   "name": "finished goals get nothing",
+   "now": {
+    "$local": "2031-05-12T08:00"
+   },
+   "free": [
+    {
+     "start": {
+      "$local": "2031-05-12T09:00"
+     },
+     "end": {
+      "$local": "2031-05-12T11:00"
+     }
+    }
+   ],
+   "goals": [
+    {
+     "id": "g1",
+     "title": "X",
+     "category": "study",
+     "weekly_minutes": 60,
+     "done_minutes": 60
+    }
+   ],
+   "expected": []
+  }
+ ]
+}

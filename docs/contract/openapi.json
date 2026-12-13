@@ -106,6 +106,49 @@
     "title": "ApproveRequest",
     "type": "object"
    },
+   "AskRequest": {
+    "properties": {
+     "channel": {
+      "default": "text",
+      "pattern": "^(text|voice)$",
+      "title": "Channel",
+      "type": "string"
+     },
+     "session_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Session Id"
+     },
+     "text": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     },
+     "timezone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timezone"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "AskRequest",
+    "type": "object"
+   },
    "CapabilitiesResponse": {
     "description": "What this server can actually do, so clients never show features that do not exist.",
     "properties": {
@@ -425,6 +468,68 @@
      "items"
     ],
     "title": "ConfirmItems",
+    "type": "object"
+   },
+   "DayOverrideRequest": {
+    "properties": {
+     "at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "HH:MM for until / leave_at",
+      "title": "At"
+     },
+     "date": {
+      "format": "date",
+      "title": "Date",
+      "type": "string"
+     },
+     "minutes": {
+      "anyOf": [
+       {
+        "maximum": 600.0,
+        "minimum": 5.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Minutes"
+     },
+     "mode": {
+      "pattern": "^(until|leave_at|extend|skip|reset)$",
+      "title": "Mode",
+      "type": "string"
+     },
+     "scope": {
+      "default": "work",
+      "pattern": "^(work|university|all)$",
+      "title": "Scope",
+      "type": "string"
+     },
+     "timezone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timezone"
+     }
+    },
+    "required": [
+     "date",
+     "mode"
+    ],
+    "title": "DayOverrideRequest",
     "type": "object"
    },
    "DecisionResponse": {
@@ -1167,6 +1272,40 @@
     "title": "InviteStatus",
     "type": "object"
    },
+   "ItemRequest": {
+    "properties": {
+     "at": {
+      "description": "epoch ms",
+      "title": "At",
+      "type": "integer"
+     },
+     "lead_minutes": {
+      "default": 0,
+      "maximum": 10080.0,
+      "minimum": 0.0,
+      "title": "Lead Minutes",
+      "type": "integer"
+     },
+     "source": {
+      "default": "smart",
+      "pattern": "^(smart|mail)$",
+      "title": "Source",
+      "type": "string"
+     },
+     "text": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "at"
+    ],
+    "title": "ItemRequest",
+    "type": "object"
+   },
    "KeyChallengeRequest": {
     "properties": {
      "device_id": {
@@ -1387,6 +1526,46 @@
      "recovery_codes_remaining"
     ],
     "title": "LoginResponse",
+    "type": "object"
+   },
+   "MailRequest": {
+    "properties": {
+     "body": {
+      "default": "",
+      "maxLength": 20000,
+      "title": "Body",
+      "type": "string"
+     },
+     "received_at": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Received At"
+     },
+     "subject": {
+      "default": "",
+      "maxLength": 1000,
+      "title": "Subject",
+      "type": "string"
+     },
+     "timezone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timezone"
+     }
+    },
+    "title": "MailRequest",
     "type": "object"
    },
    "Overview": {
@@ -2365,6 +2544,14 @@
       "title": "Events",
       "type": "array"
      },
+     "goals": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Goals",
+      "type": "array"
+     },
      "holidays": {
       "items": {
        "additionalProperties": true,
@@ -2444,6 +2631,34 @@
      }
     },
     "title": "SyncPushRequest",
+    "type": "object"
+   },
+   "TeachRequest": {
+    "properties": {
+     "kind": {
+      "default": "alias",
+      "pattern": "^(alias|answer)$",
+      "title": "Kind",
+      "type": "string"
+     },
+     "meaning": {
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Meaning",
+      "type": "string"
+     },
+     "phrase": {
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Phrase",
+      "type": "string"
+     }
+    },
+    "required": [
+     "phrase",
+     "meaning"
+    ],
+    "title": "TeachRequest",
     "type": "object"
    },
    "TermRequest": {
@@ -2648,13 +2863,63 @@
     ],
     "title": "WhoAmIResponse",
     "type": "object"
+   },
+   "WorkHoursRequest": {
+    "properties": {
+     "end": {
+      "examples": [
+       "18:00"
+      ],
+      "title": "End",
+      "type": "string"
+     },
+     "start": {
+      "examples": [
+       "09:00"
+      ],
+      "title": "Start",
+      "type": "string"
+     },
+     "timezone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timezone"
+     },
+     "title": {
+      "default": "İş",
+      "maxLength": 200,
+      "title": "Title",
+      "type": "string"
+     },
+     "weekdays": {
+      "description": "ISO weekdays 1 (Monday) .. 7",
+      "items": {
+       "type": "integer"
+      },
+      "title": "Weekdays",
+      "type": "array"
+     }
+    },
+    "required": [
+     "weekdays",
+     "start",
+     "end"
+    ],
+    "title": "WorkHoursRequest",
+    "type": "object"
    }
   }
  },
  "info": {
   "description": "Central memory, planner data, synchronization and free-tier AI routing for Cahangir.",
   "title": "Cahangir Central Memory & Sync API",
-  "version": "4.3.0"
+  "version": "4.4.0"
  },
  "openapi": "3.1.0",
  "paths": {
@@ -6138,6 +6403,455 @@
     "summary": "Update Item",
     "tags": [
      "Planner: Calendar events"
+    ]
+   }
+  },
+  "/api/goals": {
+   "get": {
+    "operationId": "list_items_api_goals_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "include_deleted",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Include Deleted",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "updated_since",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Updated Since"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 1000,
+       "maximum": 5000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Rows to skip (page with offset += limit until fewer than limit rows return)",
+      "in": "query",
+      "name": "offset",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "description": "Rows to skip (page with offset += limit until fewer than limit rows return)",
+       "maximum": 1000000,
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Text search",
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 200,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Text search",
+       "title": "Q"
+      }
+     },
+     {
+      "in": "query",
+      "name": "category",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Category"
+      }
+     },
+     {
+      "description": "Status filter (reminders: active, done, all)",
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Status filter (reminders: active, done, all)",
+       "title": "Status"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "additionalProperties": true,
+          "type": "object"
+         },
+         "title": "Response List Items Api Goals Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Items",
+    "tags": [
+     "Smart schedule: Goals"
+    ]
+   },
+   "post": {
+    "description": "Create (or replace by id). Unknown fields are ignored.",
+    "operationId": "create_item_api_goals_post",
+    "parameters": [
+     {
+      "description": "Optional unique operation id; a retry with the same key is not executed twice.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Optional unique operation id; a retry with the same key is not executed twice.",
+       "title": "Idempotency-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": true,
+        "title": "Payload",
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Item",
+    "tags": [
+     "Smart schedule: Goals"
+    ]
+   }
+  },
+  "/api/goals/{item_id}": {
+   "delete": {
+    "description": "Soft delete (tombstone) so the deletion propagates to every device.",
+    "operationId": "delete_item_api_goals__item_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item_id",
+      "required": true,
+      "schema": {
+       "title": "Item Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional unique operation id; a retry with the same key is not executed twice.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Optional unique operation id; a retry with the same key is not executed twice.",
+       "title": "Idempotency-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Item",
+    "tags": [
+     "Smart schedule: Goals"
+    ]
+   },
+   "get": {
+    "operationId": "get_item_api_goals__item_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item_id",
+      "required": true,
+      "schema": {
+       "title": "Item Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Item",
+    "tags": [
+     "Smart schedule: Goals"
+    ]
+   },
+   "put": {
+    "description": "Partial update: only the provided fields change.",
+    "operationId": "update_item_api_goals__item_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item_id",
+      "required": true,
+      "schema": {
+       "title": "Item Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Optional unique operation id; a retry with the same key is not executed twice.",
+      "in": "header",
+      "name": "Idempotency-Key",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Optional unique operation id; a retry with the same key is not executed twice.",
+       "title": "Idempotency-Key"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": true,
+        "title": "Payload",
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Update Item",
+    "tags": [
+     "Smart schedule: Goals"
     ]
    }
   },
@@ -10984,6 +11698,845 @@
     "summary": "Update Item",
     "tags": [
      "Reminders: Schedules (timetables)"
+    ]
+   }
+  },
+  "/api/smart/archive": {
+   "get": {
+    "operationId": "get_archive_api_smart_archive_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 100,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 100,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Archive",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/ask": {
+   "post": {
+    "description": "Same pipeline as /api/assistant/command (questions, teaching, commands); kept here for the Calendar hub.",
+    "operationId": "ask_api_smart_ask_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AskRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Ask",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/day-override": {
+   "post": {
+    "operationId": "day_override_api_smart_day_override_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DayOverrideRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Day Override",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/goals/progress": {
+   "get": {
+    "operationId": "goals_progress_api_smart_goals_progress_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "timezone",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Timezone"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Goals Progress",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/items": {
+   "post": {
+    "operationId": "add_item_api_smart_items_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ItemRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Add Item",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/learning": {
+   "get": {
+    "operationId": "learning_stats_api_smart_learning_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Learning Stats",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/mail/parse": {
+   "post": {
+    "description": "Candidates only: nothing is read from Gmail and nothing is saved.",
+    "operationId": "mail_parse_api_smart_mail_parse_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MailRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Mail Parse",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/maintenance": {
+   "post": {
+    "description": "Archive temporary reminders that are over and forget old archive lines.",
+    "operationId": "maintenance_api_smart_maintenance_post",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "timezone",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Timezone"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Maintenance",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/phrases": {
+   "get": {
+    "operationId": "phrases_api_smart_phrases_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Phrases",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/phrases/{phrase_id}": {
+   "delete": {
+    "operationId": "forget_phrase_api_smart_phrases__phrase_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "phrase_id",
+      "required": true,
+      "schema": {
+       "title": "Phrase Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Forget Phrase",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/teach": {
+   "post": {
+    "operationId": "teach_phrase_api_smart_teach_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TeachRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Teach Phrase",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/today": {
+   "get": {
+    "description": "The day's busy time, planned work and free time, free-time suggestions, goal progress and learned hints.",
+    "operationId": "today_api_smart_today_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "date",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "date",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Date"
+      }
+     },
+     {
+      "in": "query",
+      "name": "timezone",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Timezone"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Today",
+    "tags": [
+     "Smart schedule"
+    ]
+   }
+  },
+  "/api/smart/work-hours": {
+   "get": {
+    "operationId": "get_work_hours_api_smart_work_hours_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "timezone",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Timezone"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Work Hours",
+    "tags": [
+     "Smart schedule"
+    ]
+   },
+   "put": {
+    "operationId": "put_work_hours_api_smart_work_hours_put",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorkHoursRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Work Hours",
+    "tags": [
+     "Smart schedule"
     ]
    }
   },

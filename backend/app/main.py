@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from app.backup import AutoBackup
 from app.config import APP_VERSION, CORS_ORIGINS, HOST, LOG_LEVEL, PORT, PORTAL_ORIGINS
 from app.database import init_db
-from app.routers import account_router, ai_router, auth_router, health_router, intelligence_router, pairing_router, portal_router, sync_router
+from app.routers import account_router, ai_router, auth_router, health_router, intelligence_router, pairing_router, portal_router, smart_router, sync_router
 from app.routers.entity_router import build_router, reminders_extras
 
 logging.basicConfig(
@@ -101,6 +101,7 @@ app.include_router(intelligence_router.planning)
 app.include_router(intelligence_router.learning)
 app.include_router(intelligence_router.sources)
 app.include_router(intelligence_router.engines)
+app.include_router(smart_router.router)
 
 _reminders = build_router("reminders", "/api/reminders", "Reminders", order_by="COALESCE(snooze, due) ASC", default_status="active")
 reminders_extras(_reminders)
@@ -113,6 +114,7 @@ app.include_router(build_router("plan_blocks", "/api/plan-blocks", "Planner: Sch
 app.include_router(build_router("birthdays", "/api/birthdays", "Reminders: Birthdays", order_by="month ASC, day ASC"))
 app.include_router(build_router("holidays", "/api/holidays", "Reminders: Holidays", order_by="start_date ASC"))
 app.include_router(build_router("schedules", "/api/schedules", "Reminders: Schedules (timetables)", order_by="updated_at DESC"))
+app.include_router(build_router("goals", "/api/goals", "Smart schedule: Goals", order_by="created_at ASC"))
 app.include_router(build_router("clipboard_items", "/api/clipboard", "Universal clipboard", order_by="created_at DESC"))
 
 

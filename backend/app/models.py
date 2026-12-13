@@ -25,6 +25,7 @@ class SyncPushRequest(BaseModel):
     birthdays: List[Dict[str, Any]] = Field(default_factory=list)
     holidays: List[Dict[str, Any]] = Field(default_factory=list)
     schedules: List[Dict[str, Any]] = Field(default_factory=list)
+    goals: List[Dict[str, Any]] = Field(default_factory=list)
     p2p: Optional[P2pInfo] = None
 
 

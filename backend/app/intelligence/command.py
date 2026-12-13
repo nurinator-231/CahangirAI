@@ -116,7 +116,10 @@ class CommandService:
         return res
 
     # ---- new command -------------------------------------------------------------------------
-    def _handle_new(self, text: str, channel: str) -> Dict[str, Any]:
+    def _handle_new(self, text: str, channel: str, _depth: int = 0) -> Dict[str, Any]:
+        smart = self._smart(text, channel, _depth)
+        if smart is not None:
+            return smart
         draft = interpret(text, self.now)
         if draft.intent == Intent.CANCEL:
             return self._reply("answered", "Ləğv ediləsi gözləyən əmr yoxdur.", intent="cancel")
@@ -129,9 +132,45 @@ class CommandService:
             return self._reply("needs_clarification", "Bu nədir: görüş, tapşırıq, yoxsa xatırladıcı?", intent="unknown",
                                question="Bu nədir?", options=list(KIND_CHOICES), session_id=sid, draft=draft)
         if draft.intent == Intent.UNKNOWN:
-            return self._reply("rejected", "Başa düşmədim. Məsələn: \"Sabah saat 10-da görüş\", \"Cüməyə qədər referat yazmalıyam\", "
-                                           "\"Bu gün boş vaxtım nə qədərdir?\"", intent="unknown", draft=draft)
+            return self._reply("rejected", "Başa düşmədim. Məsələn: \"Sabah saat 10-da görüş\", \"Saat 10-da boşam?\", "
+                                           "\"Fizika imtahanı nə vaxtdır?\". Mənə öyrədə də bilərsən: \"öyrən: <sənin sözün> = <mənası>\".",
+                               intent="unknown", draft=draft, teachable=True)
         return self._advance({"draft": _draft_state(draft), "channel": channel, "original": text, "stage": "collect"}, None)
+
+    def _smart(self, text: str, channel: str, depth: int) -> Optional[Dict[str, Any]]:
+        """Taught phrases and natural questions (smart schedule) before the creation pipeline."""
+        from app.intelligence.smart import teach
+        from app.intelligence.smart.qa import SmartQA
+        taught = teach.parse_teach_command(text)
+        if taught:
+            phrase, meaning = taught
+            kind = "answer"
+            if fold(meaning).startswith("cavab:"):
+                meaning = meaning.split(":", 1)[1].strip()
+            elif interpret(meaning, self.now).intent != Intent.UNKNOWN or self._smart_understands(meaning):
+                kind = "alias"
+            row = teach.teach(self.conn, phrase, meaning, kind)
+            how = f"\"{meaning}\" kimi başa düşəcəyəm" if kind == "alias" else f"\"{meaning}\" deyə cavab verəcəyəm"
+            return self._reply("executed", f"Öyrəndim: \"{phrase}\" deyəndə {how}.", intent="teach", data={"phrase": row})
+        if depth == 0:
+            hit = teach.lookup(self.conn, text)
+            if hit and hit["kind"] == "answer":
+                return self._reply("answered", hit["target"], intent="taught_answer", data={"phrase_id": hit["id"]})
+            if hit and hit["kind"] == "alias":
+                res = self._handle_new(hit["target"], channel, depth + 1)
+                res["note"] = f"Öyrətdiyin ifadə: \"{hit['phrase']}\" → \"{hit['target']}\""
+                return res
+        return SmartQA(self.conn, self.device_id, self.tz, self.now).answer(text)
+
+    def _smart_understands(self, text: str) -> bool:
+        """Whether the smart rules recognise `text`, without keeping anything they would write."""
+        from app.intelligence.smart.qa import SmartQA
+        self.conn.execute("SAVEPOINT teach_probe;")
+        try:
+            return SmartQA(self.conn, self.device_id, self.tz, self.now).answer(text) is not None
+        finally:
+            self.conn.execute("ROLLBACK TO teach_probe;")
+            self.conn.execute("RELEASE teach_probe;")
 
     # ---- reply to a pending question ---------------------------------------------------------
     def _handle_answer(self, session: dict, text: str, channel: str) -> Dict[str, Any]:
