@@ -57,6 +57,7 @@ class DeviceItem(BaseModel):
     p2p_hosts: List[str] = Field(default_factory=list)
     p2p_port: int = 0
     last_sync_at: int = 0
+    app_id: str = ""
 
 
 class PairingCodeResponse(BaseModel):

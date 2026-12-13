@@ -68,6 +68,7 @@ New device (Copilot)                CahangirAI                            Owner 
 | Duplicate devices | One device id = one registry row. A new request for an existing id is flagged to the approver (`existing_device`, `same_key`); approving replaces its key and token. |
 | Scopes | `sync`, `ai`, `devices.read`, `p2p`, enforced on every request of the device. Requested by the device, narrowed by the owner. Devices paired before v5 keep all of them (`scopes` NULL). |
 | Lost token | The key holder can get a new token: `POST /api/auth/key-challenge` → sign `cahangir-key-token:v1\n<device_id>\n<nonce>` → `POST /api/auth/key-token`. Revoked devices get `403`. |
+| Finding a service | A device with `p2p` that serves direct requests (Cahangir Copilot) reports its addresses with `PUT /api/p2p/address`; paired devices read them, with `app_id`, from `GET /api/devices` and sign their requests with the mesh key (`X-Cahangir-Device/Ts/Nonce/Sig`), so the phone needs no second code. |
 | Revocation | Portal/launcher (owner) or admin: token and key stop working at once, owner sessions bound to the device end, the P2P mesh key rotates, its reminders are released. Re-adding needs a new approved pairing. |
 | Audit | `security_events`: sign-ins (and failures), 2FA changes, recovery-code use, pairing requested/approved/rejected, device paired/renamed/scopes/revoked, sessions ended. No secrets are written. Kept 180 days / 5000 rows. |
 

@@ -121,3 +121,15 @@ def test_backup_endpoint_requires_admin(client):
     r = client.post("/api/backup", headers={"X-Admin-Token": ADMIN})
     assert r.status_code == 200 and r.json()["success"]
     assert len(client.get("/api/backups", headers={"X-Admin-Token": ADMIN}).json()) >= 1
+
+
+def test_p2p_address_report_needs_p2p_scope_and_lists_app_id(client, make_device):
+    dev, h = make_device("copilot")
+    before = next(d for d in client.get("/api/devices", headers=h).json() if d["device_id"] == dev)
+    r = client.put("/api/p2p/address", headers=h, json={"hosts": ["100.100.44.111", "bad,host"], "port": 8765, "platform": "windows", "app_version": "1.4.0"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    me = next(d for d in client.get("/api/devices", headers=h).json() if d["device_id"] == dev)
+    assert me["p2p_hosts"] == ["100.100.44.111"] and me["p2p_port"] == 8765 and me["app_version"] == "1.4.0"
+    assert me["last_sync_at"] == before["last_sync_at"]  # reporting an address is not a sync
+    assert "app_id" in me
+    assert client.put("/api/p2p/address", json={"hosts": [], "port": 1}).status_code == 401

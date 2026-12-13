@@ -580,6 +580,11 @@
    },
    "DeviceItem": {
     "properties": {
+     "app_id": {
+      "default": "",
+      "title": "App Id",
+      "type": "string"
+     },
      "app_version": {
       "default": "",
       "title": "App Version",
@@ -8045,6 +8050,64 @@
     "summary": "Update Item",
     "tags": [
      "Structured Memory"
+    ]
+   }
+  },
+  "/api/p2p/address": {
+   "put": {
+    "description": "A device that serves direct requests (e.g. Cahangir Copilot) reports where it can be reached,\nso paired devices find it through GET /api/devices without typing an address. Does not count as a sync.",
+    "operationId": "p2p_address_api_p2p_address_put",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/P2pInfo"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "P2P Address",
+    "tags": [
+     "Authentication & Devices"
     ]
    }
   },
