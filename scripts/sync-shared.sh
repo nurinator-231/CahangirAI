@@ -12,7 +12,7 @@ if [ "${1:-}" != "" ]; then
   L="$(cd "$1" && pwd)"
   mkdir -p "$L/app/src/main/assets/planner" "$L/app/src/test/resources/planner" "$L/app/src/test/resources/contract" "$L/docs/contract"
   cp "$ROOT/shared/planner/planner.js" "$L/app/src/main/assets/planner/planner.js"
-  cp "$ROOT/shared/planner/fixtures/harness.js" "$ROOT/shared/planner/fixtures/cases.json" "$ROOT/shared/planner/fixtures/expected.json" "$L/app/src/test/resources/planner/"
+  cp "$ROOT/shared/planner/fixtures/harness.js" "$ROOT/shared/planner/fixtures/cases.json" "$ROOT/shared/planner/fixtures/expected.json" "$ROOT/shared/planner/fixtures/smart.json" "$L/app/src/test/resources/planner/"
   cp "$ROOT/docs/contract/launcher-contract.json" "$L/app/src/test/resources/contract/launcher-contract.json"
   cp "$ROOT/docs/contract/launcher-contract.json" "$L/docs/contract/launcher-contract.json"
   echo "planner, fixtures and contract synced to $L"
