@@ -21,11 +21,18 @@ def ms(d, h, m=0):
 @pytest.fixture
 def svc(client, make_device):
     dev, _ = make_device("cmd")
-    def run(text, channel="text", session=None, now=NOW, device=dev):
+    def run(text, channel="text", session=None, now=NOW, device=dev, items=None):
         with get_db() as conn:
-            return CommandService(conn, device, "Asia/Baku", now).handle(text, channel, session)
+            return CommandService(conn, device, "Asia/Baku", now).handle(text, channel, session, items)
     run.device = dev
     return run
+
+
+def confirmed(svc, text, **kw):
+    """Tasks are shown ("Belə başa düşdüm … Düzdür?") before they are saved; say yes."""
+    r = svc(text, **kw)
+    assert r["status"] == "needs_confirmation" and r["intent"] == "create_batch", r
+    return svc("bəli", session=r["session_id"])
 
 
 def row(entity, item_id):
@@ -62,7 +69,7 @@ def test_text_and_voice_create_identical_entities(svc):
 
 
 def test_task_with_deadline(svc):
-    r = svc("Cümə gününə qədər layihəni bitirməliyəm.")
+    r = confirmed(svc, "Cümə gününə qədər layihəni bitirməliyəm.")
     assert r["status"] == "executed", r
     t = row("tasks", r["id"])
     assert t["title"] == "Layihəni bitirmək"
@@ -108,6 +115,8 @@ def test_cancel_writes_nothing(svc):
 def test_new_command_supersedes_pending_question(svc):
     r = svc("Saat 18-də mənə bunu xatırlat.")
     r2 = svc("Cümə gününə qədər hesabatı yazmalıyam", session=r["session_id"])
+    assert r2["status"] == "needs_confirmation" and r2["intent"] == "create_batch", r2
+    r2 = svc("bəli", session=r2["session_id"])
     assert r2["status"] == "executed"
     assert row("tasks", r2["id"])["title"].lower().startswith("hesabat")
 
@@ -149,7 +158,7 @@ def test_free_time_query_uses_intervals(svc):
 
 
 def test_delete_requires_confirmation(svc):
-    t = svc("Kitabxanaya kitabı qaytarmalıyam")
+    t = confirmed(svc, "Kitabxanaya kitabı qaytarmalıyam")
     assert t["status"] == "executed"
     r = svc("Kitabxanaya kitabı qaytarmaq tapşırığını sil")
     assert r["status"] in ("needs_confirmation", "needs_clarification"), r
@@ -162,7 +171,7 @@ def test_delete_requires_confirmation(svc):
 
 
 def test_complete_task_by_name(svc):
-    t = svc("Referatı yazmalıyam")
+    t = confirmed(svc, "Referatı yazmalıyam")
     r = svc("Referatı yazmaq tamamlandı kimi qeyd et")
     assert r["status"] == "executed", r
     assert row("tasks", t["id"])["status"] == "done"
@@ -223,3 +232,77 @@ def test_api_command_and_availability(client, make_device):
     assert r.json()["interpretation"]["intent"] == "create_task"
     assert client.post("/api/assistant/command", json={"text": "x"}).status_code == 401
     client.put("/api/planning/settings", json={"waking": {"default": ["08:00", "22:00"]}}, headers=h)
+
+
+# ---- several things in one message: shown, edited, then saved -------------------------------
+
+def _tasks():
+    with get_db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM tasks;").fetchone()[0]
+
+
+def test_compound_message_becomes_two_weighed_tasks(svc):
+    before = _tasks()
+    r = svc("mən bu gün fizika eləməliyəm, vaxt qalsa Cahangiri inkişaf etdirməliyəm")
+    assert r["status"] == "needs_confirmation", r
+    assert r["message"].startswith("Belə başa düşdüm:")
+    a, b = r["items"]
+    assert (a["title"], a["date"], a["priority"], a["optional"], a["category"]) == ("Fizika", "2026-12-10", "high", False, "study")
+    assert (b["title"], b["priority"], b["optional"]) == ("Cahangiri inkişaf etdirmək", "low", True)
+    assert _tasks() == before  # nothing saved before yes
+    done = svc("bəli", session=r["session_id"])
+    assert done["status"] == "executed", done
+    assert done["client_action"] == {"type": "replan", "change": None}
+    ta, tb = row("tasks", done["items"][0]["id"]), row("tasks", done["items"][1]["id"])
+    assert ta["deadline"] == ms(date(2026, 12, 10), 23, 59) and ta["priority"] == "high"
+    assert tb["deadline"] is None and tb["priority"] == "low" and tb["earliest_start"] == ms(date(2026, 12, 10), 0)
+    assert ta["source_ref"] == tb["source_ref"]
+
+
+def test_compound_edited_list_is_what_gets_saved(svc):
+    r = svc("fizika oxumalıyam və referat yazmalıyam")
+    items = r["items"]
+    items[0].update({"title": "Fizika: 3-cü fəsil", "minutes": 90, "priority": "urgent", "date": "2026-12-11"})
+    items[1]["optional"] = True
+    done = svc("bəli", session=r["session_id"], items=items)
+    assert done["status"] == "executed", done
+    t = row("tasks", done["items"][0]["id"])
+    assert (t["title"], t["estimated_minutes"], t["estimate_source"], t["priority"]) == ("Fizika: 3-cü fəsil", 90, "explicit", "urgent")
+    assert t["deadline"] == ms(date(2026, 12, 11), 23, 59)
+    assert row("tasks", done["items"][1]["id"])["deadline"] is None
+
+
+def test_compound_bad_edit_keeps_the_question(svc):
+    before = _tasks()
+    r = svc("fizika oxumalıyam və referat yazmalıyam")
+    bad = [dict(r["items"][0], minutes=2000)]
+    again = svc("bəli", session=r["session_id"], items=bad)
+    assert again["status"] == "needs_confirmation" and "dəqiqə" in again["message"]
+    assert again["session_id"] == r["session_id"]
+    assert _tasks() == before
+
+
+def test_compound_cancel_saves_nothing(svc):
+    before = _tasks()
+    r = svc("fizika oxumalıyam və referat yazmalıyam")
+    c = svc("ləğv et", session=r["session_id"])
+    assert c["status"] == "cancelled"
+    assert _tasks() == before
+
+
+def test_items_without_pending_list_are_rejected(svc):
+    r = svc("bəli", items=[{"entity": "tasks", "title": "X"}])
+    assert r["status"] == "rejected"
+
+
+def test_task_and_meeting_in_one_message(svc):
+    r = svc("Sabah saat 15-də həkimlə görüş, sonra referat yazmalıyam")
+    assert r["status"] == "needs_confirmation", r
+    assert [i["entity"] for i in r["items"]] == ["events", "tasks"]
+    assert r["items"][1]["date"] == "2026-12-11"
+    done = svc("bəli", session=r["session_id"])
+    assert row("events", done["items"][0]["id"])["start_at"] == ms(date(2026, 12, 11), 15)
+
+
+def test_single_meeting_still_saves_at_once(svc):
+    assert svc("Bazar günü saat 12-də Nigarla görüş")["status"] == "executed"

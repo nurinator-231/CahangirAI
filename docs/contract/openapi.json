@@ -407,6 +407,23 @@
       "description": "Device clock (ms); only for interpreting 'today' near midnight",
       "title": "Client Time"
      },
+     "items": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "maxItems": 10,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "The user's edited list for a pending \"Belə başa düşdüm\" confirmation (with session_id)",
+      "title": "Items"
+     },
      "session_id": {
       "anyOf": [
        {

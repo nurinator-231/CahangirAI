@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from app.database import now_ms
 from app.entities import ENTITIES
+from app.intelligence import batch
 from app.intelligence.classification.intents import Intent, classify
 from app.intelligence.common.confidence import Field, State
 from app.intelligence.common.normalization import fold, normalize
@@ -96,12 +97,18 @@ class CommandService:
         self.now_ms = int(self.now.timestamp() * 1000)
 
     # ---- entry point -----------------------------------------------------------------------
-    def handle(self, text: str, channel: str = "text", session_id: Optional[str] = None) -> Dict[str, Any]:
+    def handle(self, text: str, channel: str = "text", session_id: Optional[str] = None,
+               items: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         text = (text or "").strip()
         if not text:
             return self._reply("rejected", "Boş mesaj.", intent="unknown")
-        corrected, applied = vocabulary.apply(self.conn, text)
         session = self._load_session(session_id) if session_id else None
+        if items is not None:
+            # The user's edited list for a pending "Belə başa düşdüm" confirmation.
+            if not session or json.loads(session["state_json"]).get("stage") != "batch":
+                return self._reply("rejected", "Təsdiq gözləyən siyahı artıq yoxdur; heç nə dəyişmədi. Yenidən yaz.", intent="create_batch")
+            return self._batch_answer(session, text, channel, items)
+        corrected, applied = vocabulary.apply(self.conn, text)
         if session_id and session is None:
             res = self._handle_new(corrected, channel)
             res["note"] = "Əvvəlki sual artıq aktiv deyil; mesaj yeni əmr kimi işləndi."
@@ -120,6 +127,9 @@ class CommandService:
         smart = self._smart(text, channel, _depth)
         if smart is not None:
             return smart
+        items = batch.understand(text, self.now)
+        if items:
+            return self._batch_propose(items, text, channel)
         draft = interpret(text, self.now)
         if draft.intent == Intent.CANCEL:
             return self._reply("answered", "Ləğv ediləsi gözləyən əmr yoxdur.", intent="cancel")
@@ -175,6 +185,8 @@ class CommandService:
     # ---- reply to a pending question ---------------------------------------------------------
     def _handle_answer(self, session: dict, text: str, channel: str) -> Dict[str, Any]:
         state = json.loads(session["state_json"])
+        if state.get("stage") == "batch":
+            return self._batch_answer(session, text, channel, None)
         draft = _draft_from_state(state["draft"])
         intent, _, _ = classify(fold(text), False, False, False, False)
         if intent == Intent.CANCEL:
@@ -223,6 +235,87 @@ class CommandService:
         self._save_session(session["id"], state)
         return self._reply("needs_clarification", "Cavabı başa düşmədim. " + q, intent=draft.intent.value,
                            question=q, options=options, session_id=session["id"], draft=draft)
+
+    # ---- several things in one message, confirmed before saving ----------------------------
+    def _batch_propose(self, items: List[Dict[str, Any]], text: str, channel: str) -> Dict[str, Any]:
+        today = self.now.date()
+        items = batch.weigh(items, today, _category, self._estimate)
+        warnings = []
+        for it in items:
+            try:
+                entity, row = batch.row_of(it, self._ms, self.device_id, self.now_ms)
+            except ValueError as e:
+                it["problem"] = str(e)
+                warnings.append(str(e).capitalize() + ".")
+                continue
+            dups = find_duplicates(self.conn, entity, row)
+            if dups:
+                it["duplicate_of"] = dups[0]["id"]
+                warnings.append(f"\"{it['title']}\" artıq var.")
+        state = {"stage": "batch", "items": items, "channel": channel, "original": text}
+        sid = self._save_session(None, state)
+        lines = "\n".join(f"{n}. {batch.describe(it, today)}" for n, it in enumerate(items, 1))
+        msg = "Belə başa düşdüm:\n" + lines
+        if warnings:
+            msg += "\n" + " ".join(warnings)
+        msg += "\nDüzdür? Bəli desən əlavə edirəm; dəyişmək istəsən siyahıda düzəlt."
+        return self._reply("needs_confirmation", msg, intent="create_batch", session_id=sid, items=items, question="Düzdür?")
+
+    def _batch_answer(self, session: dict, text: str, channel: str, edited) -> Dict[str, Any]:
+        state = json.loads(session["state_json"])
+        sid = session["id"]
+        today = self.now.date()
+        if edited is None:
+            intent, _, _ = classify(fold(text), False, False, False, False)
+            if intent == Intent.CANCEL:
+                self._close(sid, "cancelled")
+                return self._reply("cancelled", "Ləğv edildi. Heç nə əlavə olunmadı.", intent="create_batch")
+            if intent != Intent.CONFIRM:
+                if looks_like_new_command(text, self.now):
+                    self._close(sid, "superseded")
+                    res = self._handle_new(text, channel)
+                    res["note"] = "Əvvəlki təsdiq gözləyən siyahı ləğv edildi."
+                    return res
+                return self._reply("needs_confirmation", "Bəli desən əlavə edirəm, ləğv et desən heç nə dəyişmir.",
+                                   intent="create_batch", session_id=sid, items=state["items"], question="Düzdür?")
+            edited = state["items"]
+        try:
+            items = batch.clean(edited, today)
+            rows = [batch.row_of(it, self._ms, self.device_id, self.now_ms) for it in items]
+        except ValueError as e:
+            return self._reply("needs_confirmation", f"Belə saxlaya bilmirəm: {e}. Düzəlt və yenidən göndər.",
+                               intent="create_batch", session_id=sid, items=state["items"], question="Düzdür?")
+        state["items"] = items
+        source_id = self._record_source(state, "tasks")
+        created: Dict[str, List[str]] = {}
+        out = []
+        for it, (entity, row) in zip(items, rows):
+            if "source_ref" in ENTITIES[entity].fields:
+                row["source_ref"] = source_id
+            saved = server_write(self.conn, entity, row, self.device_id)
+            created.setdefault(entity, []).append(saved["id"])
+            out.append({**it, "id": saved["id"]})
+        self.conn.execute("UPDATE sources SET status='imported', imported_json=?, updated_at=? WHERE id=?;",
+                          (json.dumps(created), now_ms(), source_id))
+        names = {"tasks": "tapşırıq", "events": "görüş", "reminders": "xatırladıcı"}
+        what = ", ".join(f"{len(v)} {names[k]}" for k, v in created.items())
+        first = out[0]
+        return self._finish(sid, self._reply(
+            "executed", f"Əlavə etdim: {what}. Günün planını buna görə yeniləyirəm.", intent="create_batch",
+            entity=first["entity"], id=first["id"], items=out, saved="server",
+            client_action={"type": "replan", "change": None}))
+
+    def _estimate(self, title: str, category: str) -> Optional[int]:
+        """Typical minutes for this subject from the user's own finished sessions (2+), else None."""
+        from app.intelligence.smart import learning
+        from app.intelligence.smart.subjects import subject_key
+        subj = subject_key(title)
+        if not subj:
+            return None
+        mins = sorted(h["actual_minutes"] for h in learning.history(self.conn) if h["subject"] == subj)[-20:]
+        if len(mins) < 2:
+            return None
+        return max(10, int(round(mins[(len(mins) - 1) // 2] / 5.0)) * 5)
 
     # ---- state machine ---------------------------------------------------------------------
     def _advance(self, state: dict, session_id: Optional[str]) -> Dict[str, Any]:
@@ -644,7 +737,7 @@ def _row_title(entity, row):
 
 def _category(text: str) -> str:
     f = fold(text)
-    for cat, pat in (("study", r"ders|imtahan|referat|tapsiriq|kurs|muhazire|layihe|oxu"), ("work", r"\bis\b|iclas|hesabat|toplanti|musteri"),
+    for cat, pat in (("study", r"ders|imtahan|referat|tapsiriq|kurs|muhazire|layihe|oxu|fizika|riyaziyyat|kimya|biologiya|tarix|edebiyyat|ingilis|cografiya|informatika|kiber|physics|math"), ("work", r"\bis\b|iclas|hesabat|toplanti|musteri"),
                      ("health", r"hekim|idman|derman|mesq"), ("finance", r"odenis|kiraye|vergi|bank"), ("home", r"temizlik|yemek|bazarliq|temir")):
         if re.search(pat, f):
             return cat

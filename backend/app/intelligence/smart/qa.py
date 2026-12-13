@@ -10,6 +10,7 @@ Handled, in this order (Azerbaijani and English, on folded text):
   goals         "məqsədlərim necə gedir", "bu həftə nə qədər oxumuşam"
   learned       "Fizika adətən nə qədər çəkir"
   when          "Fizika imtahanı nə vaxtdır", "when is the physics exam"
+  away now      "indi bərbərə gedirəm", "çölə 1 saatlıq gəzməyə çıxıram", "qayıtdım"  -> busy now, day re-planned
 answer() returns None when the text is none of these, so the normal command pipeline handles it.
 """
 import re
@@ -40,6 +41,19 @@ RE_QUESTION = re.compile(r"\?|\b(ne|nedir|nedi|hansi|kim|what|which|when|haradad
 RE_SUGGEST = re.compile(r"ne edim|ne etmeliyem|ne ede bilerem|ne ile mesgul|teklif\w*|tovsiye\w*|what should i do|\bsuggest\w*|bos vaxtim(da|i)")
 RE_GOALS = re.compile(r"meqsed\w*|hedef\w*|\bgoals?\b|bu hefte ne qeder (oxu|isle|calis)")
 RE_LEARNED = re.compile(r"(adeten|usually|normalda)?.*(ne qeder|nece saat|nece deqiqe|how long).*(cekir|aparir|chekir|take\w*|suru\w*)")
+RE_GO = re.compile(r"\b(?:ged(?:ir|ece|eceg)\w*|cix(?:ir|aca|acag|iram|ram)\w*|yollan\w*|going\b|heading\b|i'?m off\b|stepping out|going out)")
+RE_AWAY_NOW = re.compile(r"^(?:men\s+)?(?:indi|hazirda|bu an|birazdan|now)\b|\b(?:saatliq|deqiqelik|saat\w*\s+lik|for (?:an? |\d+ )?(?:hour|min))")
+RE_BACK = re.compile(r"^(?:men\s+)?(?:qayitdim|geri qayitdim|geldim|evdeyem|qayitmisam|i'?m back|back home)\b")
+# Where the user is going -> (title, usual minutes). The first match wins; anything else is 60 minutes.
+AWAY_PLACES = (
+    (r"berber|serti?ras|salon\w*|haircut|barber", "Bərbər", 45),
+    (r"gezinti|gezme\w*|gezmeye|gezirem|walk", "Gəzinti", 60),
+    (r"idman|zal\b|zala|mesq|gym|workout|qacis|qacmaga", "İdman", 90),
+    (r"market|magaza|bazarliq|alis-?veris|shop\w*|grocer", "Alış-veriş", 30),
+    (r"nahar|sam yemey|yemey|yemek|lunch|dinner", "Yemək", 45),
+    (r"hekim|xestexana|poliklinika|doctor|dentist|stomatoloq", "Həkim", 90),
+)
+AWAY_SOURCE = "smart_away"
 RE_WHEN = re.compile(r"\bne vaxt\w*|\bne zaman\w*|\bnecede\b|\bnece de\b|\bhacan\b|\bwhen\b|what time")
 QUESTION_WORDS = {"ne", "vaxt", "vaxtdir", "vaxtdi", "zaman", "zamandir", "necede", "nece", "hacan", "when", "what", "time", "is", "the",
                   "my", "menim", "mene", "olacaq", "olur", "var", "baslayir", "baslayacaq", "bitir", "dir", "dur", "saat", "bu", "gun",
@@ -125,12 +139,52 @@ class SmartQA:
         f = fold(text).strip()
         p = parse_parts(text, self.today)
         t = p.times[0].minutes if p.times and p.times[0].minutes is not None else None
-        for check in (self._day_change, self._late, self._starts_in, self._free_at, self._now_next, self._suggest,
+        for check in (self._away_now, self._day_change, self._late, self._starts_in, self._free_at, self._now_next, self._suggest,
                       self._goals, self._learned, self._when):
             res = check(f, p, t, text)
             if res is not None:
                 return res
         return None
+
+    # ---- away now: "indi bərbərə gedirəm" ------------------------------------------------------
+    def _away_now(self, f, p, t, text):
+        """The user is leaving now: block that time (a one-off busy event every device sees) and re-plan.
+
+        Only for now: a stated clock time or another day is an ordinary appointment for the pipeline.
+        """
+        if RE_BACK.search(f) and not RE_QUESTION.search(f.replace("var", "")):
+            r = self.conn.execute("SELECT * FROM events WHERE deleted = 0 AND source = ? AND start_at <= ? AND end_at > ? ORDER BY start_at DESC, updated_at DESC LIMIT 1;",
+                                  (AWAY_SOURCE, self.now_ms, self.now_ms)).fetchone()
+            if not r:
+                return None
+            from app.sync_engine import server_write
+            row = dict(r)
+            row["end_at"] = max(row["start_at"] + 5 * MIN, self.now_ms)
+            server_write(self.conn, "events", row, self.device_id)
+            return self.reply(f"Xoş gəldin. {r['title']} {self.hm(row['end_at'])}-da bitdi; qalan vaxtı yenidən planlayıram.", "back_now",
+                              data={"event_id": r["id"]}, client_action={"type": "replan", "change": None})
+        if not RE_GO.search(f) or not RE_AWAY_NOW.search(f) or p.times or "?" in text:
+            return None
+        if p.dates and any(d.value and d.value != self.today for d in p.dates):
+            return None
+        title, minutes = "Çöldəyəm", 60
+        for pat, name, usual in AWAY_PLACES:
+            if re.search(pat, f):
+                title, minutes = name, usual
+                break
+        stated = bool(p.duration and p.duration.minutes)
+        if stated:
+            minutes = max(5, min(12 * 60, int(p.duration.minutes)))
+        start, end = self.now_ms, self.now_ms + minutes * MIN
+        from app.sync_engine import server_write
+        ev = server_write(self.conn, "events", {"title": title, "start_at": start, "end_at": end, "all_day": 0, "recurrence": None,
+                                                "source": AWAY_SOURCE, "confirmed": 1, "time_behavior": "BUSY"}, self.device_id)
+        how = f"{mins(minutes)}" if stated else f"təxminən {mins(minutes)} (fərqli olsa, \"qayıtdım\" yaz)"
+        clash = [i for i in self.items_of(self.availability(self.today)) if i.start < end and i.end > start and i.ref != ev["id"]]
+        moved = f" Bu vaxtdakı {', '.join(dict.fromkeys(i.title for i in clash if i.title))} yerini dəyişəcək." if clash else ""
+        return self.reply(f"Yaxşı, {self.hm(start)}-{self.hm(end)} vaxtını bağladım ({title}, {how}).{moved} "
+                          f"Planı buna görə yeniləyirəm.", "away_now", data={"event_id": ev["id"], "start": start, "end": end},
+                          client_action={"type": "replan", "change": {"type": "unavailable", "start": start, "end": end, "label": title}})
 
     # ---- day changes ---------------------------------------------------------------------------
     def _day_change(self, f, p, t, text):

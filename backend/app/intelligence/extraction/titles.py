@@ -7,7 +7,7 @@ from app.intelligence.common.normalization import az_capitalize, fold
 # Words that carry the command, not the content (folded). Removed from titles.
 FILLER = [
     r"cahangir,?", r"i (?:need|have|must|should|want)(?: to)?", r"(?:by|until|before|due)(?=\s*$)", r"zehmet olmasa", r"xahis edirem", r"please",
-    r"mene", r"menim", r"bunu", r"onu", r"bu isi", r"bu tapsirigi",
+    r"men\b", r"biz\b", r"mene", r"menim", r"bunu", r"onu", r"bu isi", r"bu tapsirigi",
     r"elave et", r"elave ele", r"yarat", r"qeyd et", r"yaz\b", r"add", r"create",
     r"xatirlat", r"yada sal", r"yadima sal", r"remind me(?: to)?",
     r"var\b", r"olur\b", r"olacaq\b", r"olacag\b", r"edecem", r"etmeliyem\b", r"lazimdir", r"lazim\b", r"gerek\b",
@@ -31,9 +31,16 @@ def clean_title(text: str, folded: str, spans: List[Tuple[int, int, str]]) -> st
             f = fold(t)
     t = re.sub(r"\s+", " ", t).strip(" .,!?;:-–")
     # "layihəni bitirməliyəm" → "Layihəni bitirmək"; keep the user's words but drop the obligation ending.
-    t = re.sub(r"(?i)(m[əa]l[iı]y[əa]m|m[əa]l[iı]y[iı]k)\b", "", t).strip()
-    if t and fold(t).endswith(("bitir", "yaz", "oxu", "hazirlas", "et", "gor", "al", "gonder", "zeng ed")):
-        t = t + ("mək" if fold(t)[-1:] in "eiou" or fold(t).endswith(("bitir", "et", "gor", "gonder", "zeng ed")) else "maq")
+    t, obliged = re.subn(r"(?i)(m[əa]l[iı]y[əa]m|m[əa]l[iı]y[iı]k)\b", "", t)
+    t = t.strip()
+    words = t.split()
+    if len(words) > 1 and fold(words[-1]) in ("ele", "eyle"):
+        # "fizika eləməliyəm" → "Fizika": "elə" after a noun only says "do it"; the noun is the work.
+        t = " ".join(words[:-1])
+    elif t and (obliged or fold(t).endswith(("bitir", "yaz", "oxu", "hazirlas", "gonder"))):
+        # "sənədləri hazırlamalıyam" → "Sənədləri hazırlamaq"; vowel harmony picks -maq / -mək.
+        vowels = [ch for ch in t.lower() if ch in "aıoueəiöü"]
+        t = t + ("maq" if vowels and vowels[-1] in "aıou" else "mək")
     t = re.sub(r"\s+", " ", t).strip(" .,!?;:-–")
     t = _drop_possessive(t)
     if fold(t) in GENERIC:

@@ -34,6 +34,7 @@ class CommandRequest(BaseModel):
     session_id: Optional[str] = PField(None, max_length=64, description="Answer to a pending clarification/confirmation")
     timezone: Optional[str] = PField(None, max_length=64)
     client_time: Optional[int] = PField(None, description="Device clock (ms); only for interpreting 'today' near midnight")
+    items: Optional[List[Dict[str, Any]]] = PField(None, max_length=10, description="The user's edited list for a pending \"Belə başa düşdüm\" confirmation (with session_id)")
 
 
 def _tz(name: Optional[str], conn) -> str:
@@ -59,7 +60,7 @@ def command(req: CommandRequest, device_id: str = Depends(_scoped)) -> Dict[str,
         if req.client_time and abs(req.client_time - now_ms()) < 6 * 3600_000:
             now = datetime.fromtimestamp(req.client_time / 1000, ZoneInfo(tz))
         try:
-            return CommandService(conn, device_id, tz, now).handle(req.text, req.channel, req.session_id)
+            return CommandService(conn, device_id, tz, now).handle(req.text, req.channel, req.session_id, req.items)
         except ValidationError as e:
             return {"status": "rejected", "message": f"Yadda saxlanılmadı: {e}"}
 
