@@ -25,10 +25,13 @@ run until `COMMIT` is replaced by the released commit id. `rehearsal/migration_r
 Never commit production databases, snapshots, `cahangir.env` or the admin token. For the next version copy `4.2.0/` to a
 new folder and update the version strings, package name and expected schema.
 
-`4.4.0/` (prepared 2026-12-13): 4.2.0 → 4.4.0 (schema 5 → 6 → 7, tables and columns added only). The server builds the
+`4.4.0/` (prepared 2026-12-13): production → 4.4.0. Production turned out to run 4.3.1 (= `claude/elegant-cori-kp5wrs`
+59e7286 with the version renamed by the owner, schema 6, deployed on top of 4.3.0 a97f5e0), so the scripts expect 4.3.1 /
+schema 6 and migrate 6 → 7 (tables and columns added only; v7 also creates `pairing_invites`, which a database that
+reached schema 6 on a97f5e0 never got). The owner's older copies (`app-4.2.0-live`, `app-4.3.0-live`) are not touched. The server builds the
 package itself from the public GitHub source archive: `prepare.sh` checks the code against the reviewed content checksum,
 then writes `~/cahangir-deploy-4.4.0/` (package, `SHA256SUMS`, `deploy.sh`, `rollback.sh`). `deploy.sh` runs every
 read-only check first and then asks for `YES` before it changes anything (venv, stop, backup, swap, migration).
 `rehearsal/migration_rehearsal_4_4.py` passed 18/18 (old phone token, tasks, reminders, Flight mesh key and address).
-The scripts were rehearsed on Linux with stubbed sudo/systemctl against the real 4.2.0 and 4.4.0 code: success,
+The scripts were rehearsed on Linux with stubbed sudo/systemctl against the real 4.3.0 → "4.3.1" history and 4.4.0: success,
 answer other than YES (nothing changed), manual rollback, and 4.4.0 failing to start (automatic rollback).

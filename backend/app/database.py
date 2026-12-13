@@ -650,3 +650,24 @@ def _apply_migration_v7(conn: sqlite3.Connection):
         CREATE INDEX IF NOT EXISTS idx_smart_archive_day ON smart_archive(day);
         """
     )
+    # Repair: a server that reached schema 6 on 4.3.0 before pairing invites were added to v6 has no
+    # pairing_invites table (v6 never re-runs). Same definition as in v6; a no-op where it exists.
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_invites (
+            invite_id TEXT PRIMARY KEY,
+            secret_hash TEXT NOT NULL,
+            scopes TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_device TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER,
+            used_by TEXT,
+            used_name TEXT,
+            failed_attempts INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_pairing_invites_status ON pairing_invites(status, expires_at);
+        """
+    )

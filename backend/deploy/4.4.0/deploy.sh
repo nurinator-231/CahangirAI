@@ -1,10 +1,10 @@
 #!/bin/bash
-# CahangirAI 4.2.0 -> 4.4.0 (schema 5 -> 7) on homedebian. Run as `user` (NOT root):
+# CahangirAI 4.3.1 -> 4.4.0 (schema 6 -> 7) on homedebian. Run as `user` (NOT root):
 #   bash ~/cahangir-deploy-4.4.0/deploy.sh
 # sudo is asked ONCE; it is used only for: reading /etc/cahangir/cahangir.env (path variables, names, checksum, a
 # root-only copy into the backup folder), systemctl stop/start/status cahangir-backend and journalctl for that unit.
 # Before the stop: any failed check ends the script with production untouched (except: cryptography added to the venv).
-# After the stop: any error triggers recovery (restart 4.2.0 if the code was not swapped yet, otherwise rollback.sh).
+# After the stop: any error triggers recovery (restart 4.3.1 if the code was not swapped yet, otherwise rollback.sh).
 set -Eeuo pipefail
 B=/opt/cahangir-backend
 DB="$B/data/cahangir.db"
@@ -20,11 +20,11 @@ health() { curl -s -m 5 "$URL" || true; }
 say "1/9 pre-checks (read-only)"
 [ "$(id -un)" = "user" ] || { echo "run as user 'user'"; exit 1; }
 (cd "$H" && sha256sum -c SHA256SUMS)
-grep -q 'APP_VERSION = "4.2.0"' "$B/app/config.py" || { echo "production is not 4.2.0: STOP"; exit 1; }
-[ ! -e "$B/app.prev-4.2.0" ] || { echo "$B/app.prev-4.2.0 already exists: STOP (earlier attempt?)"; exit 1; }
+grep -q 'APP_VERSION = "4.3.1"' "$B/app/config.py" || { echo "production is not 4.3.1: STOP"; exit 1; }
+[ ! -e "$B/app.prev-4.3.1" ] || { echo "$B/app.prev-4.3.1 already exists: STOP (earlier attempt?)"; exit 1; }
 [ -f "$DB" ] || { echo "$DB missing: STOP"; exit 1; }
 ip -4 -o addr show | grep -q ' 100\.114\.91\.32/' || { echo "Tailscale address 100.114.91.32 not present: STOP"; exit 1; }
-health | grep -q '"version":"4.2.0","schema_version":5' || { echo "health is not 4.2.0/schema 5: STOP"; exit 1; }
+health | grep -q '"version":"4.3.1","schema_version":6' || { echo "health is not 4.3.1/schema 6: STOP"; exit 1; }
 N="$H/new-$TS"; mkdir -p "$N" && tar -xf "$TAR" -C "$N"     # staging dir in ~ only
 grep -q 'APP_VERSION = "4.4.0"' "$N/app/config.py"
 echo "ok"
@@ -40,7 +40,7 @@ unq() { local s; s="$(trim "$1")"
   fi
   printf '%s' "$s"; }
 norm() { local p="$1"; while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p%/}"; done; printf '%s' "$p"; }
-# effective DB path exactly as app/config.py resolves it (identical in 4.2.0 and 4.4.0; BASE_DIR = $B)
+# effective DB path exactly as app/config.py resolves it (identical in 4.3.1 and 4.4.0; BASE_DIR = $B)
 eff_db() { if [ -n "$1" ]; then norm "$1"; elif [ -n "$2" ]; then printf '%s/cahangir.db' "$(norm "$2")"; else printf '%s' "$DB"; fi; }
 
 # (a) unit definition: working directory, ExecStart, exactly one EnvironmentFile, drop-ins
@@ -72,7 +72,7 @@ echo "  variable names in $ENVF:$NAMES"
 # values the service will get after the restart (EnvironmentFile overrides Environment= when it sets the variable)
 N_DBP="${F_DBP:-$U_DBP}"; N_DD="${F_DD:-$U_DD}"
 NEXT_DB="$(eff_db "$N_DBP" "$N_DD")"
-# (d) the RUNNING 4.2.0 process: its actual environment and working directory
+# (d) the RUNNING 4.3.1 process: its actual environment and working directory
 PID="$(systemctl show -p MainPID --value $UNIT)"; [ "${PID:-0}" -gt 0 ] || stop_ "service has no main PID"
 [ "$(sudo readlink "/proc/$PID/cwd")" = "$B" ] || stop_ "running process cwd is not $B"
 sudo test -r "/proc/$PID/environ" || stop_ "cannot read the running process environment"
@@ -101,12 +101,12 @@ done
 ENV_SUM=$(sudo sha256sum "$ENVF" | cut -d' ' -f1)
 
 say "ALL CHECKS PASSED. Nothing has been changed yet."
-echo "Next: add cryptography to the venv, stop 4.2.0 (the server is down for about a minute), back up the database and"
-echo "the 4.2.0 code to $PB, start 4.4.0, which migrates the database 5 -> 6 -> 7 (adds tables and columns only)."
+echo "Next: check the venv packages, stop 4.3.1 (the server is down for about a minute), back up the database and"
+echo "the 4.3.1 code to $PB, start 4.4.0, which migrates the database 6 -> 7 (adds tables and columns only)."
 read -r -p "Type YES to go ahead (anything else stops here, nothing changed): " ANSWER
 [ "$ANSWER" = YES ] || { echo "stopped by you: production untouched"; rm -rf "$N"; exit 0; }
 
-say "3/9 add cryptography to the project venv (old service keeps running; dry-run: cffi, cryptography, pycparser only)"
+say "3/9 make sure the venv has the 4.4.0 requirements (old service keeps running; already present since 4.3.0)"
 "$B/venv/bin/pip" freeze > "$H/pip-freeze-before-$TS.txt"
 "$B/venv/bin/pip" install -q -r "$N/requirements.txt"
 "$B/venv/bin/python" -c "import cryptography; print('cryptography', cryptography.__version__)"
@@ -114,16 +114,16 @@ say "3/9 add cryptography to the project venv (old service keeps running; dry-ru
 recover() {
   local rc=$?; trap - ERR
   echo "ERROR (exit $rc) after the service was stopped: recovering"
-  if grep -q 'APP_VERSION = "4.2.0"' "$B/app/config.py" 2>/dev/null && [ ! -e "$B/app.prev-4.2.0" ]; then
-    echo "code not swapped, database not migrated: restarting 4.2.0"; sudo systemctl start cahangir-backend
-    for i in $(seq 1 60); do health | grep -q '"version":"4.2.0","schema_version":5' && { echo "4.2.0 is running again"; break; }; sleep 1; done
+  if grep -q 'APP_VERSION = "4.3.1"' "$B/app/config.py" 2>/dev/null && [ ! -e "$B/app.prev-4.3.1" ]; then
+    echo "code not swapped, database not migrated: restarting 4.3.1"; sudo systemctl start cahangir-backend
+    for i in $(seq 1 60); do health | grep -q '"version":"4.3.1","schema_version":6' && { echo "4.3.1 is running again"; break; }; sleep 1; done
   else
     bash "$H/rollback.sh" "$TS" || rollback_failed
   fi
   exit 1
 }
 rollback_failed() {
-  echo "!!! AUTOMATIC ROLLBACK DID NOT COMPLETE. Nothing was deleted. Pre-deploy backup (database + 4.2.0 code): $PB"
+  echo "!!! AUTOMATIC ROLLBACK DID NOT COMPLETE. Nothing was deleted. Pre-deploy backup (database + 4.3.1 code): $PB"
   echo "!!! Check: sudo journalctl -u cahangir-backend -n 50 ; then re-run: bash $H/rollback.sh $TS"
 }
 say "4/9 stop service"
@@ -145,20 +145,20 @@ for (t,) in src.execute("select name from sqlite_master where type='table'"):
 print("  schema_version max:", b.execute("select max(version) from schema_version").fetchone()[0])
 print("backup verified")
 PY
-cp -a "$B/app" "$PB/app-4.2.0"
-cp -a "$B/requirements.txt" "$PB/requirements-4.2.0.txt"
+cp -a "$B/app" "$PB/app-4.3.1"
+cp -a "$B/requirements.txt" "$PB/requirements-4.3.1.txt"
 [ -f "$B/data/admin_token.txt" ] && cp -a "$B/data/admin_token.txt" "$PB/"
 sudo cp -p "$ENVF" "$PB/cahangir.env"            # remains root:root 0600
-(cd "$PB" && sha256sum cahangir.db requirements-4.2.0.txt > MANIFEST.sha256 && find app-4.2.0 -name '*.py' -exec sha256sum {} + >> MANIFEST.sha256)
+(cd "$PB" && sha256sum cahangir.db requirements-4.3.1.txt > MANIFEST.sha256 && find app-4.3.1 -name '*.py' -exec sha256sum {} + >> MANIFEST.sha256)
 echo "$TS" > "$H/LAST_PREDEPLOY"
 echo "backup complete: $PB"
 
-say "6/9 swap code (4.2.0 kept as $B/app.prev-4.2.0 and in $PB/app-4.2.0)"
-mv "$B/app" "$B/app.prev-4.2.0"
+say "6/9 swap code (4.3.1 kept as $B/app.prev-4.3.1 and in $PB/app-4.3.1)"
+mv "$B/app" "$B/app.prev-4.3.1"
 cp -a "$N/app" "$B/app"
 cp -a "$N/requirements.txt" "$B/requirements.txt"
 
-say "7/9 start 4.4.0 (start-up migration 5 -> 6 -> 7 on $DB; writes $B/backups/pre_migration_v5_to_v7_*.db first)"
+say "7/9 start 4.4.0 (start-up migration 6 -> 7 on $DB; writes $B/backups/pre_migration_v6_to_v7_*.db first)"
 sudo systemctl start cahangir-backend
 ok=0
 for i in $(seq 1 60); do
@@ -174,7 +174,7 @@ if [ "$ok" != 1 ]; then
 fi
 trap - ERR
 
-say "8/9 verify data preserved (every row, every original column of every 4.2.0 table; integrity) - no values printed"
+say "8/9 verify data preserved (every row, every original column of every 4.3.1 table; integrity) - no values printed"
 "$B/venv/bin/python" - "$PB/cahangir.db" "$DB" <<'PY' || echo "DATA CHECK COULD NOT RUN: inspect before use (rollback available)"
 import sqlite3, sys
 a = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True); b = sqlite3.connect(f"file:{sys.argv[2]}?mode=ro", uri=True)
@@ -199,6 +199,6 @@ say "9/9 result"
 health; echo
 sudo systemctl status cahangir-backend --no-pager | head -6
 sudo journalctl -u cahangir-backend --since "-2 min" --no-pager | tail -15
-ls -l "$B/backups" | grep pre_migration_v5_to_v7 || true
+ls -l "$B/backups" | grep pre_migration_v6_to_v7 || true
 echo "DEPLOYED 4.4.0. Backup: $PB"
-echo "Rollback (restores 4.2.0 code + this backup's database): bash $H/rollback.sh $TS"
+echo "Rollback (restores 4.3.1 code + this backup's database): bash $H/rollback.sh $TS"

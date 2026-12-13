@@ -4,7 +4,7 @@
 #   bash CahangirAI-<commit>/backend/deploy/4.4.0/prepare.sh
 # Read-only for production: writes only into ~/cahangir-deploy-4.4.0 (the package, SHA256SUMS, deploy.sh, rollback.sh).
 set -euo pipefail
-EXPECTED=7421487bcb794f5f436f281b619990def138398e0d8ef18707322975e13bd1a8   # app/ + requirements.txt of 4.4.0
+EXPECTED=0be5e02503c57c00e17d43a826254072530296032dc8bc43763744cf6ea514e1   # app/ + requirements.txt of 4.4.0
 SRC="$(cd "$(dirname "$0")/../.." && pwd)"          # .../backend
 H="$HOME/cahangir-deploy-4.4.0"
 [ "$(id -un)" = "user" ] || { echo "run as user 'user'"; exit 1; }
