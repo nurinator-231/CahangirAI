@@ -47,7 +47,7 @@ RULES: List[Rule] = [
     Rule(Intent.CREATE_BIRTHDAY, r"\bad gun|\bdogum gun|\bbirthday", 5),
     Rule(Intent.CREATE_HOLIDAY, r"\bbayram|\btetil\b|\btetildir|\bqeyri-?is gunu|\bholiday|\bistirahet gunu", 4),
     Rule(Intent.CREATE_REMINDER, r"xatirlat|yada sal|yadima sal|yadimdan cixmasin|remind", 4),
-    Rule(Intent.QUERY_FREE_TIME, r"bos vaxt|azad vaxt|free time|bosam\b|bos oldugum|ne qeder vaxtim", 5),
+    Rule(Intent.QUERY_FREE_TIME, r"bos vaxt|azad vaxt|free time|bosam(?:\s?mi)?\b|bos oldugum|ne qeder vaxtim", 5),
     Rule(Intent.QUERY_PLAN, r"\bplan(?:im|imi|imda|imiz|i)?\b.*\b(goster|nedir|ne var|var\b|de\b|soyle)|(?:planimda|cedvelimde) ne var|\bne var\b|what'?s (?:on|my)|show (?:my )?plan|\bgundem", 3),
     Rule(Intent.REPLAN, r"plan(?:imi|i)? yenile|yeniden planla|uygunlasdir|replan|update (?:my )?plan|plani deyis", 5),
     Rule(Intent.POSTPONE, r"(?:sabaha|sonraya|gelen heftey?e|basqa gune)\s+(?:kecir|saxla|qoy|at)|ede bilmedim|edemedim|catdira bilmedim|postpone|move .* to tomorrow", 5),

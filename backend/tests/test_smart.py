@@ -126,6 +126,16 @@ def test_free_at_answers_yes_or_no_with_next_free(db):
     assert r["data"]["free"] is True, r
 
 
+def test_free_at_understands_spoken_question_forms(db):
+    # Spoken questions (the "Hey Cahangir" voice flow) usually end in the question particle.
+    lesson(db, "Riyaziyyat", MON, 9, 40)
+    for text in ["saat 10-da boşammı?", "Saat 10 da boşammı", "men saat 10da bosammi", "saat 10-da boşam mı?"]:
+        r = ask(db, text)
+        assert r["intent"] == "free_at" and r["data"]["free"] is False and "Riyaziyyat" in r["message"], (text, r)
+    r = ask(db, "saat 14-də boşdurmu?")
+    assert r["intent"] == "free_at" and r["data"]["free"] is True, r
+
+
 def test_next_lesson(db):
     lesson(db, "Proqramlaşdırma", MON, 13, 0)
     r = ask(db, "növbəti dərs nədir?")
