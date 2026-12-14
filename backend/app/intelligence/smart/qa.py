@@ -33,7 +33,8 @@ RE_STAY = re.compile(r"gec qal\w*|gec cix\w*|uzun qal\w*|stay\w* late|work\w* la
 RE_LEAVE = re.compile(r"(tez|erken|erkən)\s+(cix\w*|ged\w*|qalx\w*)|leav\w* early|ise sonra gelecem")
 RE_LATE = re.compile(r"bitmemis olacaq|bitmeyecek|bitmir|hele bitme\w*|gecik\w*|uzan(ir|acaq|ib)|not (be )?(done|finished)|won'?t (be )?(done|finish\w*)|running late|run\w* over|overrun")
 RE_STARTS_IN = re.compile(r"(sonra|icinde|in)\b.*(baslay\w*|basla\w*|olacaq|gelecek|start\w*)|(baslay\w*|start\w*)\s+in\b|starts? in")
-RE_FREE = re.compile(r"\bbos(am|dur|uq|san|am mi|am\?|)\b|\bbos ola\w*|\bfree\b|musait\w*|vaxtim var|\bavailab\w*")
+# "boşam?", "boşammı?", "boşdurmu", "boşuq mu" (folded): the spoken question often ends in the question particle.
+RE_FREE = re.compile(r"\bbos(?:am|dur|uq|san|uk)?(?:\s?m[iu])?\b|\bbos ola\w*|\bfree\b|musait\w*|vaxtim var|\bavailab\w*")
 RE_AMOUNT = re.compile(r"ne qeder|nece saat|nece deqiqe|how much|how many")
 RE_NOW = re.compile(r"^(indi|hazirda|bu an)\b|\bnow\b|hal-hazirda")
 RE_NEXT = re.compile(r"\b(novbeti|sonraki|bundan sonra|next)\b")
