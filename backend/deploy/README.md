@@ -35,3 +35,11 @@ read-only check first and then asks for `YES` before it changes anything (venv, 
 `rehearsal/migration_rehearsal_4_4.py` passed 18/18 (old phone token, tasks, reminders, Flight mesh key and address).
 The scripts were rehearsed on Linux with stubbed sudo/systemctl against the real 4.3.0 → "4.3.1" history and 4.4.0: success,
 answer other than YES (nothing changed), manual rollback, and 4.4.0 failing to start (automatic rollback).
+
+`4.5.0/` (prepared 2026-12-14, NOT executed): production 4.4.0 → 4.5.0 (admin mode + device removal, schema 7 → 8:
+adds `account_sessions.admin_until` and the `admin_codes` table only; no new packages). Same flow as `4.4.0/`:
+`prepare.sh` (content checksum of the reviewed code) → `deploy.sh` (read-only checks, then `YES`) → `rollback.sh <TS>`.
+`rehearsal/migration_rehearsal_4_5.py` passed 21/21 (data made by the real 4.4.0 code: owner account, two devices,
+sync; then 4.5.0 on the same files: old tokens and data kept, admin code from the CLI, admin mode, removal, own-device refusal).
+After the deploy, an admin code is made on the server with `python -m app.admin_code create` (same environment as
+`python -m app.pairing create`).
