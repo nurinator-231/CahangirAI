@@ -126,3 +126,5 @@ Current registry (2026-12-04): 7 devices: the S25 launcher `launcher-sm-s931b-19
 7. Rejection, expiry and revocation of QR pairings are covered by automated tests but not yet exercised on the devices.
 8. The user's PC runs on a failing external disk (E:); keep verified copies of builds and backups.
 9. ESP32 integration: paused (see the Copilot plan); the firmware's Wi-Fi is not authenticated.
+10. CahangirAI 4.3.0 / schema 6 and the launcher Workspace (branch `claude/elegant-cori-kp5wrs` in both repos) are
+   built and tested but not deployed or device-tested; deploying is the owner's decision (`docs/RELEASE_4.3.0.md`).

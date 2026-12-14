@@ -10,7 +10,7 @@ from app.config import BACKUP_DIR, DB_PATH
 
 logger = logging.getLogger("cahangir.db")
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 7
 
 
 def now_ms() -> int:
@@ -118,6 +118,12 @@ def init_db():
         if version < 5:
             _apply_migration_v5(conn)
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (5, ?);", (now_ms(),))
+        if version < 6:
+            _apply_migration_v6(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (6, ?);", (now_ms(),))
+        if version < 7:
+            _apply_migration_v7(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (7, ?);", (now_ms(),))
 
 
 def _columns(conn, table):
@@ -481,3 +487,187 @@ def _apply_migration_v5(conn: sqlite3.Connection):
     )
     conn.execute("UPDATE devices SET paired_via = 'legacy' WHERE paired_via = '';")
     conn.execute("UPDATE devices SET revoked_at = last_seen_at WHERE is_revoked = 1 AND revoked_at IS NULL;")
+
+
+def _apply_migration_v6(conn: sqlite3.Connection):
+    """v6 (personal management): purely additive, no row is rewritten.
+
+    * Synced entities: new nullable columns on tasks/events/reminders (time behaviour, provenance,
+      timetable series, reminder targets) and three new tables: birthdays, holidays, schedules.
+      Every column comes from entities.py, so a fresh database and a migrated one are identical.
+    * Server-only tables: the ingestion inbox (sources), the personal vocabulary and the learning log
+      (confirmed corrections only), pending command sessions (multi-turn clarification),
+      planning settings (waking windows), integration state (calendar sync tokens, encrypted
+      OAuth tokens) and pairing invites (an owner-made, single-use QR invite a new device scans to join).
+    Rollback: an older backend ignores the new columns and tables; nothing it reads changed."""
+    from app.entities import ENTITIES, create_table_sql, sql_type
+
+    existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table';")}
+    for name, spec in ENTITIES.items():
+        if name not in existing:
+            conn.execute(create_table_sql(name, spec))
+        for fname, f in spec.fields.items():
+            _add_column(conn, name, f"{fname} {sql_type(f)}")
+        _add_column(conn, name, "server_rev INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, name, "origin_device TEXT NOT NULL DEFAULT ''")
+        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{name}_rev ON {name}(server_rev);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_external ON events(external_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_events_schedule ON events(schedule_id);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_external ON tasks(external_id);")
+
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS sources (
+            id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,                -- text | voice | image | pdf | txt | docx | gmail | calendar
+            channel TEXT NOT NULL DEFAULT '',  -- chat | voice | upload | integration
+            status TEXT NOT NULL,              -- received | extracted | needs_review | imported | rejected | failed
+            device_id TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            original_text TEXT,                -- the user's words or the extracted text (kept for auditing)
+            file_name TEXT,
+            file_sha256 TEXT,                  -- file deduplication
+            file_size INTEGER,
+            mime TEXT,
+            external_id TEXT,                  -- gmail message id, calendar event id
+            extracted_json TEXT,               -- proposed items with per-field states
+            warnings_json TEXT,
+            error TEXT,
+            imported_json TEXT,                -- {entity: [ids]} created on confirmation
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sources_status ON sources(status, created_at);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_file ON sources(file_sha256) WHERE file_sha256 IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_sources_external ON sources(kind, external_id);
+
+        CREATE TABLE IF NOT EXISTS vocabulary (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            term TEXT NOT NULL,                -- canonical spelling
+            kind TEXT NOT NULL DEFAULT 'term', -- name | subject | project | term | phrase
+            variants_json TEXT NOT NULL DEFAULT '[]',  -- heard/typed variants mapped to the term
+            uses INTEGER NOT NULL DEFAULT 0,
+            origin TEXT NOT NULL DEFAULT 'user',       -- user | learned (from confirmed corrections)
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE(term, kind)
+        );
+        CREATE TABLE IF NOT EXISTS learning_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,                -- correction | duration | preference
+            key TEXT NOT NULL,                 -- what was learned about (e.g. the wrong word)
+            before_json TEXT,
+            after_json TEXT,
+            confirmed INTEGER NOT NULL DEFAULT 1,
+            reverted INTEGER NOT NULL DEFAULT 0,
+            version INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_learning_key ON learning_events(kind, key);
+        CREATE TABLE IF NOT EXISTS command_sessions (
+            id TEXT PRIMARY KEY,
+            device_id TEXT NOT NULL,
+            state_json TEXT NOT NULL,          -- the pending command and what is still missing
+            status TEXT NOT NULL DEFAULT 'open', -- open | done | cancelled | expired
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_command_sessions_device ON command_sessions(device_id, status);
+        CREATE TABLE IF NOT EXISTS planning_settings (
+            key TEXT PRIMARY KEY,
+            value_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS pairing_invites (
+            invite_id TEXT PRIMARY KEY,        -- pi_<16 hex>; the QR code carries it with the secret
+            secret_hash TEXT NOT NULL,         -- sha256("pi:" + secret); the secret itself is never stored
+            scopes TEXT NOT NULL,              -- what the joining device receives
+            created_by TEXT NOT NULL,          -- the owner session that made it (audit)
+            created_device TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL,              -- pending | used | expired | cancelled
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER,
+            used_by TEXT,                      -- device_id that joined with it
+            used_name TEXT,
+            failed_attempts INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_pairing_invites_status ON pairing_invites(status, expires_at);
+        CREATE TABLE IF NOT EXISTS integration_state (
+            provider TEXT PRIMARY KEY,         -- google_calendar | gmail
+            status TEXT NOT NULL DEFAULT 'not_connected',
+            token_cipher TEXT,                 -- OAuth tokens, encrypted with CAHANGIR_INTEGRATION_KEY
+            sync_token TEXT,                   -- incremental sync cursor
+            scopes TEXT,
+            last_sync_at INTEGER,
+            last_error TEXT,
+            updated_at INTEGER NOT NULL
+        );
+        """
+    )
+
+
+def _apply_migration_v7(conn: sqlite3.Connection):
+    """v7 (smart schedule): purely additive.
+
+    * Synced: a new goals table and a nullable tasks.goal_id (from entities.py, like v6).
+    * Server-only: smart_phrases (what the user taught the assistant) and smart_archive (one line per
+      temporary reminder or event that is over; the row itself is then removed from the active lists).
+    Rollback: an older backend ignores the new column and tables."""
+    from app.entities import ENTITIES, create_table_sql, sql_type
+
+    existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table';")}
+    for name, spec in ENTITIES.items():
+        if name not in existing:
+            conn.execute(create_table_sql(name, spec))
+        for fname, f in spec.fields.items():
+            _add_column(conn, name, f"{fname} {sql_type(f)}")
+        _add_column(conn, name, "server_rev INTEGER NOT NULL DEFAULT 0")
+        _add_column(conn, name, "origin_device TEXT NOT NULL DEFAULT ''")
+        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{name}_rev ON {name}(server_rev);")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tasks_goal ON tasks(goal_id);")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS smart_phrases (
+            id TEXT PRIMARY KEY,
+            phrase TEXT NOT NULL,              -- what the user says
+            phrase_folded TEXT NOT NULL UNIQUE,
+            kind TEXT NOT NULL,                -- alias (run `target` as the command) | answer (reply with `target`)
+            target TEXT NOT NULL,
+            uses INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS smart_archive (
+            id TEXT PRIMARY KEY,
+            entity TEXT NOT NULL,              -- reminders | events
+            ref TEXT NOT NULL,                 -- the archived row's id
+            day TEXT NOT NULL,                 -- YYYY-MM-DD it happened (local)
+            line TEXT NOT NULL,                -- one compact line, e.g. "Fizika imtahanı 09:00"
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_smart_archive_day ON smart_archive(day);
+        """
+    )
+    # Repair: a server that reached schema 6 on 4.3.0 before pairing invites were added to v6 has no
+    # pairing_invites table (v6 never re-runs). Same definition as in v6; a no-op where it exists.
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS pairing_invites (
+            invite_id TEXT PRIMARY KEY,
+            secret_hash TEXT NOT NULL,
+            scopes TEXT NOT NULL,
+            created_by TEXT NOT NULL,
+            created_device TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER,
+            used_by TEXT,
+            used_name TEXT,
+            failed_attempts INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_pairing_invites_status ON pairing_invites(status, expires_at);
+        """
+    )

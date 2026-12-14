@@ -68,12 +68,24 @@ New device (Copilot)                CahangirAI                            Owner 
 | Duplicate devices | One device id = one registry row. A new request for an existing id is flagged to the approver (`existing_device`, `same_key`); approving replaces its key and token. |
 | Scopes | `sync`, `ai`, `devices.read`, `p2p`, enforced on every request of the device. Requested by the device, narrowed by the owner. Devices paired before v5 keep all of them (`scopes` NULL). |
 | Lost token | The key holder can get a new token: `POST /api/auth/key-challenge` → sign `cahangir-key-token:v1\n<device_id>\n<nonce>` → `POST /api/auth/key-token`. Revoked devices get `403`. |
+| Finding a service | A device with `p2p` that serves direct requests (Cahangir Copilot) reports its addresses with `PUT /api/p2p/address`; paired devices read them, with `app_id`, from `GET /api/devices` and sign their requests with the mesh key (`X-Cahangir-Device/Ts/Nonce/Sig`), so the phone needs no second code. |
 | Revocation | Portal/launcher (owner) or admin: token and key stop working at once, owner sessions bound to the device end, the P2P mesh key rotates, its reminders are released. Re-adding needs a new approved pairing. |
 | Audit | `security_events`: sign-ins (and failures), 2FA changes, recovery-code use, pairing requested/approved/rejected, device paired/renamed/scopes/revoked, sessions ended. No secrets are written. Kept 180 days / 5000 rows. |
 
 Signed messages (UTF-8, `\n` separators): claim `cahangir-pairing-claim:v1\n<request_id>\n<timestamp_ms>`;
 key token `cahangir-key-token:v1\n<device_id>\n<nonce>`. Signatures: Ed25519 raw (64 bytes) or ECDSA P-256 / SHA-256
 DER, base64url.
+
+### 3a. Join invites (4.3.0): the reverse direction, one scan
+
+For adding a phone without typing the server address: on a connected launcher the owner signs in and taps
+Devices › Add a device › **Invite a phone**. The server makes a single-use invite (`pi_…` + 128-bit secret, ~3 min);
+the launcher shows `cahangir://join?v=1&u=<server URL>&i=<invite>&s=<secret>` as a QR code. The new launcher scans it
+(Devices › Scan invite), shows the server address and asks before joining, then calls `POST /api/pairing/invites/redeem`
+with its own public key and a signature over `cahangir-invite-redeem:v1\n{invite_id}\n{device_id}`. The token is
+returned once. The invite is a short-lived bearer invite (like a pairing code), so the launcher says "show it only to
+your own phone". On a 4.2.0 server the launcher falls back to an address-only code (no `i`/`s`): the new phone learns
+the address and shows its own pairing QR code, which the connected phone then scans (two scans, nothing typed).
 
 ## 4. API summary
 

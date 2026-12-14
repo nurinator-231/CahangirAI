@@ -13,7 +13,7 @@ DB_PATH = os.environ.get("CAHANGIR_DB_PATH", str(DATA_DIR / "cahangir.db"))
 HOST = os.environ.get("CAHANGIR_HOST", "0.0.0.0")
 PORT = int(os.environ.get("CAHANGIR_PORT", "8000"))
 LOG_LEVEL = os.environ.get("CAHANGIR_LOG_LEVEL", "INFO")
-APP_VERSION = "4.2.0"
+APP_VERSION = "4.4.0"
 
 # CORS: native clients (Android/Kotlin, Windows/Rust) do not need CORS at all.
 # Only enable explicit origins if a browser-based client is ever used.
@@ -52,6 +52,8 @@ DEVICE_OWNER_SESSION_S = _int_env("CAHANGIR_DEVICE_OWNER_SESSION_MINUTES", 10, 1
 PAIRING_TTL_S = _int_env("CAHANGIR_PAIRING_TTL_S", 120, 30, 900)
 # After approval, the device has this long to collect its credential.
 PAIRING_CLAIM_TTL_S = _int_env("CAHANGIR_PAIRING_CLAIM_TTL_S", 300, 60, 1800)
+# An owner-made join invite (QR shown on a connected device, scanned by the new one): single use, short-lived.
+PAIRING_INVITE_TTL_S = _int_env("CAHANGIR_PAIRING_INVITE_TTL_S", 180, 30, 900)
 # Behind a reverse proxy, the real client address comes from X-Forwarded-For, but only when the
 # direct peer is one of these proxy addresses (comma-separated). Empty: the header is ignored.
 TRUSTED_PROXIES = [p.strip() for p in os.environ.get("CAHANGIR_TRUSTED_PROXIES", "").split(",") if p.strip()]

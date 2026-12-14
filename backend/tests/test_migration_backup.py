@@ -186,10 +186,10 @@ def test_v4_to_v5_migration_keeps_devices_and_access(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DB_PATH", db)
     monkeypatch.setattr(database, "BACKUP_DIR", bk)
     database.init_db()
-    assert len(list(bk.glob("pre_migration_v4_to_v5_*.db"))) == 1
+    assert len(list(bk.glob("pre_migration_v4_to_v*.db"))) == 1
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
-    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 5
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == database.CURRENT_SCHEMA_VERSION
     after = {r["device_id"]: dict(r) for r in conn.execute("SELECT * FROM devices")}
     for dev_id, row in before.items():
         assert {k: after[dev_id][k] for k in row} == row
@@ -202,3 +202,50 @@ def test_v4_to_v5_migration_keeps_devices_and_access(tmp_path, monkeypatch):
     # Running init_db again changes nothing (idempotent).
     conn.close()
     database.init_db()
+
+
+def test_v5_to_v6_migration_is_additive(tmp_path, monkeypatch):
+    """Production runs v5. v6 keeps every row and value, adds nullable columns and new empty tables,
+    and a timed event / all-day event keep their legacy availability meaning (time_behavior NULL)."""
+    db = str(tmp_path / "v5.db")
+    bk = tmp_path / "bk"
+    bk.mkdir()
+    _make_v1_db(db)
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    for v, fn in ((2, database._apply_migration_v2), (3, database._apply_migration_v3), (4, database._apply_migration_v4), (5, database._apply_migration_v5)):
+        fn(conn)
+        conn.execute("INSERT INTO schema_version VALUES (?, ?);", (v, v))
+    conn.execute("INSERT INTO tasks (id, title, created_at, updated_at, server_rev) VALUES ('t1', 'Essay', 1, 2, 7);")
+    conn.execute("INSERT INTO events (id, title, start_at, end_at, all_day, created_at, updated_at, server_rev) VALUES ('e1', 'Lecture', 100, 200, 0, 1, 2, 8);")
+    conn.execute("INSERT INTO events (id, title, start_at, all_day, created_at, updated_at, server_rev) VALUES ('e2', 'Novruz', 100, 1, 1, 2, 9);")
+    conn.commit()
+    before = {t: {r["id"]: dict(r) for r in conn.execute(f"SELECT * FROM {t}")} for t in ("tasks", "events", "reminders", "memories", "projects")}
+    conn.close()
+
+    monkeypatch.setattr(database, "DB_PATH", db)
+    monkeypatch.setattr(database, "BACKUP_DIR", bk)
+    database.init_db()
+    assert len(list(bk.glob("pre_migration_v5_to_v7_*.db"))) == 1
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == database.CURRENT_SCHEMA_VERSION
+    for t, rows in before.items():
+        after = {r["id"]: dict(r) for r in conn.execute(f"SELECT * FROM {t}")}
+        assert set(after) == set(rows)
+        for i, row in rows.items():
+            assert {k: after[i][k] for k in row} == row
+    e = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM events")}
+    assert e["e1"]["time_behavior"] is None and e["e2"]["time_behavior"] is None and e["e1"]["schedule_id"] is None
+    rem = conn.execute("SELECT enabled FROM reminders WHERE id='1'").fetchone()[0]
+    assert rem == 1  # existing reminders stay enabled
+    for table in ("birthdays", "holidays", "schedules", "sources", "vocabulary", "learning_events", "command_sessions", "planning_settings", "integration_state"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    # A fresh database and a migrated one have the same synced columns.
+    from app.entities import ENTITIES
+    for name, spec in ENTITIES.items():
+        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({name})")}
+        assert set(spec.fields) <= cols and {"server_rev", "origin_device"} <= cols, name
+    conn.close()
+    database.init_db()
+    assert len(list(bk.glob("pre_migration_*.db"))) == 1

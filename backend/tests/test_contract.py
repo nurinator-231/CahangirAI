@@ -162,3 +162,129 @@ def test_launcher_approval_flow_end_to_end(client, make_device):
     _check("pairing_approve", client.post("/api/pairing/approve", headers=h, json=ref).json())
     created2 = client.post("/api/pairing/requests", json={"device_id": f"contract_pc2_{time.time_ns()}", "device_name": "PC2", "app_id": "x", "public_key": spki}).json()
     _check("pairing_reject", client.post("/api/pairing/reject", headers=h, json=parse_pairing_payload(created2["qr_payload"])).json())
+
+
+def test_launcher_self_pairing_with_ecdsa_key(client, make_device):
+    """A launcher that is not paired yet joins by QR (Devices popup): ECDSA P-256 key as the Android Keystore makes it,
+    claim signed with SHA256withECDSA (DER), approved by another device's owner session."""
+    import base64
+    import time
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from app import account as acct
+    from app.database import get_db
+
+    def b64(b: bytes) -> str:
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+    pw = "contract test passphrase"
+    with get_db() as conn:
+        for t in ("accounts", "account_sessions", "recovery_codes"):
+            conn.execute(f"DELETE FROM {t};")
+        acct.create_owner(conn, "owner", pw)
+    _, approver = make_device("contract_approver")
+    h = {**approver, "X-Owner-Session": client.post("/api/account/device-login", headers=approver,
+                                                    json={"username": "owner", "password": pw}).json()["owner_session"]}
+    key = ec.generate_private_key(ec.SECP256R1())
+    spki = b64(key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
+    device_id = f"launcher-sm-s931b-{time.time_ns() % 10**8:08d}"
+    created = client.post("/api/pairing/requests", json={
+        "device_id": device_id, "device_name": "samsung SM-S931B (Launcher)", "device_type": "phone",
+        "app_id": "com.cahangir.launcher", "app_version": "0.1.0", "platform": "android-launcher",
+        "public_key": spki, "scopes": ["sync", "ai", "devices.read"]}).json()
+    _check("pairing_create", created)
+    ref = parse_pairing_payload(created["qr_payload"])
+    ts = int(time.time() * 1000)
+
+    def claim(t):
+        sig = key.sign(f"cahangir-pairing-claim:v1\n{created['request_id']}\n{t}".encode(), ec.ECDSA(hashes.SHA256()))
+        return client.post(f"/api/pairing/requests/{created['request_id']}/claim", json={"timestamp": t, "signature": b64(sig)})
+
+    pending = claim(ts)
+    assert pending.status_code == 200 and pending.json()["status"] == "pending"
+    assert claim(ts).status_code == 409  # the same signed call cannot be replayed
+    details = client.post("/api/pairing/inspect", headers=h, json=ref).json()
+    assert details["key_alg"] == "ecdsa-p256" and details["app_id"] == "com.cahangir.launcher"
+    client.post("/api/pairing/approve", headers=h, json=ref)
+    done = claim(ts + 1).json()
+    _check("pairing_claim", done)
+    assert done["status"] == "approved" and done["api_token"].startswith("cg_") and set(done["scopes"]) == {"sync", "ai", "devices.read"}
+    me = client.get("/api/whoami", headers={"Authorization": f"Bearer {done['api_token']}"})
+    assert me.status_code == 200 and me.json()["device_id"] == device_id
+    assert claim(ts + 2).json()["status"] == "consumed"  # the token is handed out once
+
+
+def parse_join_payload(text):
+    """Reference parser for the join QR (contract join_payload); the launcher's JoinLink must agree on every example."""
+    import re
+    from urllib.parse import unquote
+    prefix = "cahangir://join?"
+    if not isinstance(text, str) or not text.startswith(prefix) or len(text) > 600:
+        return None
+    params = {}
+    for part in text[len(prefix):].split("&"):
+        if not part:
+            continue
+        k, _, v = part.partition("=")
+        if k in params:
+            return None
+        params[k] = v
+    if params.get("v") != "1" or "u" not in params:
+        return None
+    url = unquote(params["u"])
+    if not re.match(r"^https?://[^\s/?#]+(/[^\s?#]*)?$", url):
+        return None
+    i, s = params.get("i"), params.get("s")
+    if (i is None) != (s is None):
+        return None
+    if i is not None and (not re.match(r"^pi_[0-9a-f]{16}$", i) or not re.match(r"^[A-Za-z0-9_-]{16,64}$", s)):
+        return None
+    return {"url": url, "lan": params.get("l") == "1", "invite_id": i, "secret": s}
+
+
+def test_join_payload_examples():
+    spec = CONTRACT["join_payload"]
+    for good in spec["valid"]:
+        assert parse_join_payload(good), good
+    for bad in spec["invalid"]:
+        assert parse_join_payload(bad) is None, bad
+
+
+def test_launcher_invite_flow_against_the_contract(client, make_device):
+    """Devices > Add a device > Invite a phone on a connected launcher, redeemed by a new launcher (ECDSA P-256)."""
+    import base64
+    import time
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from app import account as acct
+    from app.database import get_db
+
+    def b64(b: bytes) -> str:
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+    pw = "contract test passphrase"
+    with get_db() as conn:
+        for t in ("accounts", "account_sessions", "recovery_codes", "pairing_invites"):
+            conn.execute(f"DELETE FROM {t};")
+        acct.create_owner(conn, "owner", pw)
+    _, phone = make_device("contract_inviter")
+    h = {**phone, "X-Owner-Session": client.post("/api/account/device-login", headers=phone,
+                                                 json={"username": "owner", "password": pw}).json()["owner_session"]}
+    inv = client.post("/api/pairing/invites", headers=h, json={}).json()
+    _check("pairing_invite_create", inv)
+    _check("pairing_invite_status", client.get(f"/api/pairing/invites/{inv['invite_id']}", headers=h).json())
+    key = ec.generate_private_key(ec.SECP256R1())
+    did = f"launcher-contract-{time.time_ns()}"
+    done = client.post("/api/pairing/invites/redeem", json={
+        "invite_id": inv["invite_id"], "secret": inv["secret"], "device_id": did, "device_name": "New phone (Launcher)",
+        "device_type": "phone", "app_id": "com.cahangir.launcher", "app_version": "0.1.0", "platform": "android-launcher",
+        "public_key": b64(key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)),
+        "signature": b64(key.sign(f"cahangir-invite-redeem:v1\n{inv['invite_id']}\n{did}".encode(), ec.ECDSA(hashes.SHA256()))),
+    }).json()
+    _check("pairing_invite_redeem", done)
+    inv2 = client.post("/api/pairing/invites", headers=h, json={}).json()
+    _check("pairing_invite_cancel", client.post(f"/api/pairing/invites/{inv2['invite_id']}/cancel", headers=h).json())

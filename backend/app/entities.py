@@ -32,8 +32,17 @@ class EntitySpec:
 PRIORITIES = ("low", "medium", "high", "urgent")
 TASK_STATUS = ("todo", "in_progress", "done", "cancelled")
 BLOCK_STATUS = ("proposed", "confirmed", "done", "skipped")
-REMINDER_KINDS = ("custom", "deadline", "task", "event", "timer")
+REMINDER_KINDS = ("custom", "deadline", "task", "event", "timer", "birthday", "holiday", "lesson")
 ENERGY = ("low", "medium", "high")
+GOAL_CATEGORIES = ("study", "cyber", "sport", "growth", "work", "health", "general")
+# How a calendar entry affects the user's available time (schema v6). NULL on events = legacy rule:
+# all-day entries are information, timed entries are busy (exactly what planner.js always did).
+TIME_BEHAVIOR = ("BUSY", "ALL_DAY_INFO", "OPTIONAL_BUSY", "FREE")
+PARTICIPATION = ("going", "not_going", "undecided")
+CONFIRMATION = ("confirmed", "unconfirmed")
+HOLIDAY_KINDS = ("official", "personal", "religious", "university", "other")
+FEB29_RULES = ("feb28", "mar1")  # where a 29 February birthday falls in common years
+REMINDER_TARGETS = ("task", "event", "birthday", "holiday", "schedule", "plan_block")
 
 ENTITIES: Dict[str, EntitySpec] = {
     "reminders": EntitySpec(
@@ -54,6 +63,13 @@ ENTITIES: Dict[str, EntitySpec] = {
             # notify for this reminder. NULL = not assigned (legacy behaviour: clients that
             # predate ownership notify; ownership-aware clients such as the launcher do not).
             "notify_devices": F("id_list", None, nullable=True, max_len=2000),
+            # Schema v6: a reminder is a notification rule attached to another entity (never a copy of it).
+            "target_type": F("text", None, nullable=True, choices=REMINDER_TARGETS),
+            "target_id": F("text", None, nullable=True, max_len=100),
+            "offsets": F("json", None, nullable=True, max_len=500),  # extra triggers: minutes before `due`, e.g. [1440, 60]
+            "sound": F("text", None, nullable=True, max_len=300),  # alarm sound id/uri chosen on the device; NULL = default
+            "enabled": F("flag", 1),
+            "source": F("text", None, nullable=True, max_len=50),
         },
     ),
     "memories": EntitySpec(
@@ -101,6 +117,14 @@ ENTITIES: Dict[str, EntitySpec] = {
             "actual_minutes": F("int", None, nullable=True),  # time really spent (learning)
             "estimate_source": F("text", None, nullable=True, max_len=20),  # explicit | estimated | learned
             "parse_confidence": F("real", None, nullable=True),  # 0..1 when created from text, voice or an image
+            # Schema v6
+            "earliest_start": F("int", None, nullable=True),  # do not plan before this moment
+            "preferred_time": F("text", None, nullable=True, max_len=20),  # morning | afternoon | evening | HH:MM
+            "confirmation": F("text", None, nullable=True, choices=CONFIRMATION),  # NULL = made by the user directly
+            "external_id": F("text", None, nullable=True, max_len=300),  # e.g. gmail:<message id>
+            "source_ref": F("text", None, nullable=True, max_len=100),  # ingestion source id (provenance)
+            # Schema v7: the weekly goal this work counts for (smart schedule).
+            "goal_id": F("text", None, nullable=True, max_len=100),
         },
     ),
     "events": EntitySpec(
@@ -117,6 +141,19 @@ ENTITIES: Dict[str, EntitySpec] = {
             "notes": F("text", "", max_len=10000),
             "source": F("text", "user", max_len=50),
             "confirmed": F("flag", 1),
+            # Schema v6: availability, provenance and timetable series.
+            "time_behavior": F("text", None, nullable=True, choices=TIME_BEHAVIOR),
+            "participation": F("text", None, nullable=True, choices=PARTICIPATION),
+            "participants": F("json", None, nullable=True, max_len=4000),
+            "external_id": F("text", None, nullable=True, max_len=300),  # e.g. gcal:<calendar>/<event id>
+            "external_etag": F("text", None, nullable=True, max_len=200),
+            "source_ref": F("text", None, nullable=True, max_len=100),
+            "schedule_id": F("text", None, nullable=True, max_len=100),  # member of a recurring schedule (timetable)
+            "valid_from": F("int", None, nullable=True),  # recurrence bounds (semester), epoch ms
+            "valid_until": F("int", None, nullable=True),
+            "exceptions": F("json", None, nullable=True, max_len=8000),  # {"cancelled":[ms...],"moved":[{"from":ms,"start":ms,"end":ms}]}
+            "room": F("text", None, nullable=True, max_len=200),
+            "teacher": F("text", None, nullable=True, max_len=200),
         },
     ),
     "plan_blocks": EntitySpec(
@@ -133,6 +170,77 @@ ENTITIES: Dict[str, EntitySpec] = {
             # When the session really ran (schema v4): the planner learns real durations from these.
             "actual_start": F("int", None, nullable=True),
             "actual_end": F("int", None, nullable=True),
+        },
+    ),
+    # ---- Schema v6: separate categories of the Reminders area ------------------------------------
+    "birthdays": EntitySpec(
+        id_prefix="bday",
+        fields={
+            "user_id": F("text", "default"),
+            "person": F("text", "", max_len=300),
+            "month": F("int", 1),
+            "day": F("int", 1),
+            "year": F("int", None, nullable=True),  # birth year when known (age), never required
+            "relationship": F("text", "", max_len=100),
+            "notes": F("text", "", max_len=4000),
+            "feb29_rule": F("text", "feb28", choices=FEB29_RULES),
+            "remind_days_before": F("json", None, nullable=True, max_len=200),  # e.g. [0, 1]
+            "remind_time": F("text", "09:00", max_len=5),
+            "notify_devices": F("id_list", None, nullable=True, max_len=2000),
+            "source": F("text", "user", max_len=50),
+            "source_ref": F("text", None, nullable=True, max_len=100),
+        },
+    ),
+    "holidays": EntitySpec(
+        id_prefix="hol",
+        fields={
+            "user_id": F("text", "default"),
+            "title": F("text", "", max_len=300),
+            "start_date": F("text", "", max_len=10),  # YYYY-MM-DD (a date, not a moment)
+            "end_date": F("text", None, nullable=True, max_len=10),  # inclusive; NULL = one day
+            "kind": F("text", "personal", choices=HOLIDAY_KINDS),
+            "time_behavior": F("text", "ALL_DAY_INFO", choices=TIME_BEHAVIOR),
+            "participation": F("text", None, nullable=True, choices=PARTICIPATION),
+            "yearly": F("flag", 0),
+            "verified": F("flag", 0),
+            "notes": F("text", "", max_len=4000),
+            "source": F("text", "user", max_len=50),
+            "source_ref": F("text", None, nullable=True, max_len=100),
+        },
+    ),
+    "schedules": EntitySpec(
+        # Header of a recurring structured schedule (a university timetable version). Its lessons are
+        # weekly events with schedule_id = this id: the series is stored once, never as hundreds of rows.
+        id_prefix="sch",
+        fields={
+            "user_id": F("text", "default"),
+            "title": F("text", "", max_len=300),
+            "kind": F("text", "university", max_len=50),
+            "semester_start": F("int", None, nullable=True),
+            "semester_end": F("int", None, nullable=True),
+            "version": F("int", 1),
+            "active": F("flag", 1),
+            "replaces": F("text", None, nullable=True, max_len=100),  # previous version's id
+            "source": F("text", "user", max_len=50),
+            "source_ref": F("text", None, nullable=True, max_len=100),
+            "notes": F("text", "", max_len=4000),
+        },
+    ),
+    "goals": EntitySpec(
+        # Schema v7 (smart schedule): a weekly goal such as cyber security study or physics exam prep.
+        # Free time is offered to the goals with the most minutes still missing this week.
+        id_prefix="gol",
+        fields={
+            "user_id": F("text", "default"),
+            "title": F("text", "", max_len=300),
+            "category": F("text", "study", choices=GOAL_CATEGORIES),
+            "weekly_minutes": F("int", 0),
+            "deadline": F("int", None, nullable=True),  # exam or target day (epoch ms); raises urgency in the last 14 days
+            "priority": F("text", "medium", choices=PRIORITIES),
+            "active": F("flag", 1),
+            "subject": F("text", None, nullable=True, max_len=100),  # subject key override; NULL = from the title
+            "color": F("text", None, nullable=True, max_len=20),
+            "notes": F("text", "", max_len=4000),
         },
     ),
     "clipboard_items": EntitySpec(
@@ -251,6 +359,71 @@ def _coerce(name: str, f: F, value: Any):
     raise ValidationError(f"{name}: unknown field kind")
 
 
+def _check_date(name: str, value: Optional[str]):
+    import re
+    from datetime import date
+    if value is None:
+        return
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value or ""):
+        raise ValidationError(f"{name}: must be YYYY-MM-DD")
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise ValidationError(f"{name}: not a calendar date")
+
+
+def _check_hhmm(name: str, value: Optional[str]):
+    import re
+    if value is None:
+        return
+    m = re.fullmatch(r"(\d{2}):(\d{2})", value)
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        raise ValidationError(f"{name}: must be HH:MM")
+
+
+def _check_birthday(d: Dict[str, Any]):
+    from calendar import monthrange
+    if "month" in d and not 1 <= int(d["month"]) <= 12:
+        raise ValidationError("month: must be 1-12")
+    if "day" in d and "month" in d:
+        # 29 February is valid (leap-year rule in feb29_rule); other days must exist in a leap year.
+        if not 1 <= int(d["day"]) <= monthrange(2024, int(d["month"]))[1]:
+            raise ValidationError("day: not a day of that month")
+    if d.get("year") is not None and not 1900 <= int(d["year"]) <= 2100:
+        raise ValidationError("year: out of range")
+    if "person" in d and not str(d["person"]).strip():
+        raise ValidationError("person: required")
+    if "remind_time" in d:
+        _check_hhmm("remind_time", d["remind_time"])
+
+
+def _check_holiday(d: Dict[str, Any]):
+    if "start_date" in d:
+        _check_date("start_date", d["start_date"])
+    if d.get("end_date") is not None:
+        _check_date("end_date", d["end_date"])
+        if "start_date" in d and d["end_date"] < d["start_date"]:
+            raise ValidationError("end_date: before start_date")
+    if "title" in d and not str(d["title"]).strip():
+        raise ValidationError("title: required")
+
+
+def _check_event(d: Dict[str, Any]):
+    if d.get("valid_from") is not None and d.get("valid_until") is not None and d["valid_until"] < d["valid_from"]:
+        raise ValidationError("valid_until: before valid_from")
+    if d.get("end_at") is not None and d.get("start_at") is not None and d["end_at"] < d["start_at"]:
+        raise ValidationError("end_at: before start_at")
+
+
+def _check_task(d: Dict[str, Any]):
+    pt = d.get("preferred_time")
+    if pt is not None and pt not in ("morning", "afternoon", "evening"):
+        _check_hhmm("preferred_time", pt)
+
+
+CHECKS = {"birthdays": _check_birthday, "holidays": _check_holiday, "events": _check_event, "tasks": _check_task}
+
+
 def normalize(entity: str, raw: Dict[str, Any], partial: bool = False) -> Dict[str, Any]:
     """Validate and coerce an incoming item. Unknown keys are ignored."""
     spec = ENTITIES[entity]
@@ -273,6 +446,8 @@ def normalize(entity: str, raw: Dict[str, Any], partial: bool = False) -> Dict[s
                 raise ValidationError(f"{ts}: invalid")
     if "deleted" in raw:
         out["deleted"] = 1 if raw.get("deleted") else 0
+    if entity in CHECKS and not out.get("deleted"):
+        CHECKS[entity](out)
     if "base_rev" in raw and raw["base_rev"] is not None:
         try:
             out["base_rev"] = int(raw["base_rev"])

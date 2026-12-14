@@ -22,9 +22,31 @@ Tests: `cd backend && python -m pytest -q tests`; `TZ=Asia/Baku node --test shar
   `{"detail":{"error":...}}` + `X-Cahangir-Error`; device scopes are enforced (`require_scope`), NULL = legacy full access.
   The portal is a separate repo (`cahangir-pairing-portal`); its e2e tests start this backend.
 
-Known gaps: the Windows app ignores reminder ownership; no Google/Gmail/Calendar/audio/STT endpoints exist.
+Known gaps: the Windows app ignores reminder ownership; Google Calendar/Gmail and server speech-to-text are prepared
+(mapping, encrypted token store, engine registry) but have no network code or endpoint; `/api/capabilities` reports them false.
 
-Status (2026-12-04):
+Intelligence (4.3.0 / schema 6, branch `claude/elegant-cori-kp5wrs`, NOT deployed; `docs/RELEASE_4.3.0.md`,
+audit `docs/MASTER_DIRECTIVE_AUDIT.md`):
+- `backend/app/intelligence/` is deterministic Python (no AI provider): parsing, intents with confidence states,
+  clarification sessions (`command_sessions`), dedup/conflicts, reversible learning (`vocabulary`, `learning_events`),
+  availability (time_behavior BUSY / ALL_DAY_INFO / OPTIONAL_BUSY / FREE, per-weekday waking windows) and impact analysis.
+  `planner.js` stays the only scheduler; availability rules exist in both and are pinned by `fixtures/availability.json`.
+- `POST /api/assistant/command` is the single pipeline for typed text and voice transcripts. Deletes, duplicates and
+  conflicts always ask first. Replans are returned as `client_action` (the launcher previews them with planner.js).
+- Sources: uploads are sniffed by magic bytes, ≤ 10 MB, stored by SHA-256 name under `DATA_DIR/sources`; nothing from a
+  document is executed or saved without the user's confirmation. OCR needs `tesseract` on the server (optional).
+
+Smart schedule (4.4.0 / schema 7, branch `feature/smart-schedule` on top of 4.3.0, NOT deployed, NOT merged;
+`docs/SMART_SCHEDULE.md`):
+- `backend/app/intelligence/smart/` is rule-only Python (no model, no network): per-subject learning from done plan
+  blocks, weekly `goals` (new synced entity, `tasks.goal_id`), free time split by length, natural questions (when / free at
+  / now / next / running late / starts in / goals / learned), day changes as `events.exceptions` on weekly work
+  (`source = work`) and lesson series, temporary reminders that compact into `smart_archive`, taught phrases
+  (`smart_phrases`). `reasoner.py` is the opt-in seam for a future local model (no paid fallback).
+- `subjectKey`, `learnedRatioFor` and `suggestFreeTime` exist in planner.js and Python, pinned by `fixtures/smart.json`.
+- The command pipeline asks the smart rules first, so `/api/assistant/command` and `/api/smart/ask` answer the same.
+
+Status (2026-12-04; 4.3.0 prepared 2026-12-10, see above):
 - **One Android app:** Cahangir Launcher (`com.cahangir.launcher`, repo `cahangir-launcher`). The old Android app in `app/`
   (`com.cahangir.assistant`) is DEPRECATED and uninstalled from the S25: do not build, update or test it. Its source stays
   until a separate cleanup removes it (entity drift test still references `EntitySpec.kt`).

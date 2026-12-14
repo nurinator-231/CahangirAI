@@ -14,7 +14,7 @@ from app.config import APP_VERSION
 from app.database import get_db, get_meta, now_ms, schema_version, set_meta
 from app.models import (
     CapabilitiesResponse, DeviceItem, DeviceRegisterRequest, DeviceRegisterResponse, DeviceRevokeRequest,
-    PairingCodeResponse, TokenRotateResponse, WhoAmIResponse,
+    P2pInfo, PairingCodeResponse, TokenRotateResponse, WhoAmIResponse,
 )
 from app import audit
 from app.sync_engine import release_device_reminders
@@ -42,6 +42,7 @@ def _device_item(row) -> DeviceItem:
         p2p_hosts=hosts,
         p2p_port=d.get("p2p_port") or 0,
         last_sync_at=d.get("last_sync_at") or 0,
+        app_id=d.get("app_id") or "",
     )
 
 
@@ -208,6 +209,15 @@ def p2p_credentials(device_id: str = Depends(require_scope(SCOPE_P2P))):
         }
 
 
+@devices_router.put("/p2p/address")
+def p2p_address(info: P2pInfo, device_id: str = Depends(require_scope(SCOPE_P2P))):
+    """A device that serves direct requests (e.g. Cahangir Copilot) reports where it can be reached,
+    so paired devices find it through GET /api/devices without typing an address. Does not count as a sync."""
+    with get_db() as conn:
+        _store_p2p(conn, device_id, info)
+    return {"ok": True}
+
+
 @devices_router.get("/whoami", response_model=WhoAmIResponse)
 def whoami(device_id: str = Depends(verify_device_token)):
     with get_db() as conn:
@@ -236,8 +246,10 @@ def capabilities(device_id: str = Depends(verify_device_token)):
             "token_rotation": True,
             "pairing_codes": True,
             "qr_pairing": True,
+            "pairing_invites": True,
             "owner_account": owner,
             "idempotency_keys": True,
+            "smart_schedule": True,
             "ai_chat": ai,
             "ai_parse": ai,
             "google_oauth": False,
@@ -254,12 +266,17 @@ def record_device_sync(conn, device_id: str, p2p) -> None:
     if p2p is None:
         conn.execute("UPDATE devices SET last_sync_at = ? WHERE device_id = ?;", (now, device_id))
         return
+    conn.execute("UPDATE devices SET last_sync_at = ? WHERE device_id = ?;", (now, device_id))
+    _store_p2p(conn, device_id, p2p)
+
+
+def _store_p2p(conn, device_id: str, p2p) -> None:
     hosts = [h.strip() for h in p2p.hosts if h and len(h) <= 64 and "," not in h][:8]
     conn.execute(
-        """UPDATE devices SET last_sync_at = ?, p2p_hosts = ?, p2p_port = ?,
+        """UPDATE devices SET p2p_hosts = ?, p2p_port = ?,
            platform = CASE WHEN ? != '' THEN ? ELSE platform END,
            app_version = CASE WHEN ? != '' THEN ? ELSE app_version END
            WHERE device_id = ?;""",
-        (now, ",".join(hosts), max(0, min(65535, p2p.port)), p2p.platform[:40], p2p.platform[:40],
+        (",".join(hosts), max(0, min(65535, p2p.port)), p2p.platform[:40], p2p.platform[:40],
          p2p.app_version[:40], p2p.app_version[:40], device_id),
     )

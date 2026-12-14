@@ -22,6 +22,10 @@ class SyncPushRequest(BaseModel):
     events: List[Dict[str, Any]] = Field(default_factory=list)
     plan_blocks: List[Dict[str, Any]] = Field(default_factory=list)
     clipboard_items: List[Dict[str, Any]] = Field(default_factory=list)
+    birthdays: List[Dict[str, Any]] = Field(default_factory=list)
+    holidays: List[Dict[str, Any]] = Field(default_factory=list)
+    schedules: List[Dict[str, Any]] = Field(default_factory=list)
+    goals: List[Dict[str, Any]] = Field(default_factory=list)
     p2p: Optional[P2pInfo] = None
 
 
@@ -53,6 +57,7 @@ class DeviceItem(BaseModel):
     p2p_hosts: List[str] = Field(default_factory=list)
     p2p_port: int = 0
     last_sync_at: int = 0
+    app_id: str = ""
 
 
 class PairingCodeResponse(BaseModel):
