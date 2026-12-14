@@ -62,7 +62,7 @@
     {"id": "admin_devices", "method": "GET", "path": "/api/portal/devices", "auth": "owner", "min_server_schema": 5,
      "request": [], "response_item": ["device_id", "device_name", "platform", "status", "last_seen_at", "last_sync_at", "revoked_at"],
      "errors": {"401": "session_required"}},
-    {"id": "admin_remove_device", "method": "POST", "path": "/api/admin/devices/{device_id}/remove", "auth": "admin", "min_server_schema": 8,
+    {"id": "admin_remove_device", "method": "POST", "path": "/api/admin/devices/{device_id}/remove", "auth": "owner", "min_server_schema": 8,
      "request": ["confirm_device_id"], "response": ["removed", "device_id", "device_name", "revoked_now", "reminders_released"],
      "errors": {"401": "session_required", "403": "admin_required", "404": "not_found", "409": "own_device", "422": "confirmation_mismatch"}},
     {"id": "pairing_invite_create", "method": "POST", "path": "/api/pairing/invites", "auth": "owner", "min_server_schema": 6,
