@@ -69,7 +69,7 @@ New device (Copilot)                CahangirAI                            Owner 
 | Scopes | `sync`, `ai`, `devices.read`, `p2p`, enforced on every request of the device. Requested by the device, narrowed by the owner. Devices paired before v5 keep all of them (`scopes` NULL). |
 | Lost token | The key holder can get a new token: `POST /api/auth/key-challenge` → sign `cahangir-key-token:v1\n<device_id>\n<nonce>` → `POST /api/auth/key-token`. Revoked devices get `403`. |
 | Finding a service | A device with `p2p` that serves direct requests (Cahangir Copilot) reports its addresses with `PUT /api/p2p/address`; paired devices read them, with `app_id`, from `GET /api/devices` and sign their requests with the mesh key (`X-Cahangir-Device/Ts/Nonce/Sig`), so the phone needs no second code. |
-| Revocation | Portal/launcher (owner) or admin: token and key stop working at once, owner sessions bound to the device end, the P2P mesh key rotates, its reminders are released. Re-adding needs a new approved pairing. |
+| Revocation | Portal/launcher (owner **in admin mode**, §3b) or the server admin token: token and key stop working at once, owner sessions bound to the device end, the P2P mesh key rotates, its reminders are released. Re-adding needs a new approved pairing. |
 | Audit | `security_events`: sign-ins (and failures), 2FA changes, recovery-code use, pairing requested/approved/rejected, device paired/renamed/scopes/revoked, sessions ended. No secrets are written. Kept 180 days / 5000 rows. |
 
 Signed messages (UTF-8, `\n` separators): claim `cahangir-pairing-claim:v1\n<request_id>\n<timestamp_ms>`;
@@ -87,6 +87,24 @@ returned once. The invite is a short-lived bearer invite (like a pairing code), 
 your own phone". On a 4.2.0 server the launcher falls back to an address-only code (no `i`/`s`): the new phone learns
 the address and shows its own pairing QR code, which the connected phone then scans (two scans, nothing typed).
 
+### 3b. Admin mode and removing devices (4.5.0, schema 8)
+
+An owner session only proves that someone typed the owner password. Revoking or removing a device can lock the owner
+out, so it needs **admin mode**: a fresh second proof, checked on the server (a client hiding a button changes nothing).
+
+| | |
+|---|---|
+| Turn on | `POST /api/admin/elevate` with an owner session + `{password, code}`. `code` = a **server admin code** (always accepted), or, when 2FA is on, the current authenticator code or an unused recovery code. Without 2FA the server admin code is the only second proof, so a paired device that learned the password still cannot become admin. |
+| Server admin code | Made on the Cahangir server only: `python -m app.admin_code create` (prints `XXXXX-XXXXX`, about 50 bits). Single use, `CAHANGIR_ADMIN_CODE_MINUTES` (default 10), a new code cancels the previous unused one, only its SHA-256 hash is stored (`admin_codes`). |
+| Lasts | `CAHANGIR_ADMIN_MODE_MINUTES` (default 5), never longer than its session. Bound to that one owner session, so to that device. `POST /api/admin/exit` ends it; revoking the device or ending the session ends it too. |
+| Throttle | 5 failed attempts per 15 min (`429` + `Retry-After`). Every success and failure is in the security log (never the code). |
+| Needs it | `POST /api/portal/devices/{id}/revoke` and `POST /api/admin/devices/{id}/remove`. Otherwise `403 admin_required`. |
+| Own device | A device can neither revoke nor remove **itself** this way (`409 own_device`); it unpairs itself from its own Devices page. |
+| Remove | Revokes the device first if it still works (token, key, owner sessions, mesh key, reminders, as above), then deletes its registry row and key challenges. The security log keeps `device_removed`. Adding it again needs a new, approved pairing. |
+
+The server admin token (`X-Admin-Token`, in `/etc/cahangir/cahangir.env`) still works for `POST /api/auth/revoke-device`:
+whoever can read that file already has the server.
+
 ## 4. API summary
 
 Public (no credential, rate limited): `GET /api/account/status`, `POST /api/account/login`,
@@ -95,7 +113,9 @@ Public (no credential, rate limited): `GET /api/account/status`, `POST /api/acco
 
 Owner session: `/api/account/{logout,session,sessions,sessions/{id}/revoke,password,security,mfa/totp/setup,
 mfa/totp/confirm,mfa/totp/disable,recovery-codes,events}`, `POST /api/pairing/{inspect,approve,reject}`,
-`/api/portal/{overview,devices,devices/{id},devices/{id}/scopes,devices/{id}/revoke,pairing-requests,scopes}`.
+`/api/portal/{overview,devices,devices/{id},devices/{id}/scopes,pairing-requests,scopes}`, `/api/admin/{status,elevate,exit}`.
+
+Owner session in admin mode: `POST /api/portal/devices/{id}/revoke`, `POST /api/admin/devices/{id}/remove`.
 
 Device token: `POST /api/account/device-login`. Full schema: `docs/contract/openapi.json`. Errors are
 `{"detail":{"error":"<code>","message":"…"}}`; the code is also sent as `X-Cahangir-Error` (some HTTP clients drop

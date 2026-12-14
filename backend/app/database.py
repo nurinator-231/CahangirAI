@@ -10,7 +10,7 @@ from app.config import BACKUP_DIR, DB_PATH
 
 logger = logging.getLogger("cahangir.db")
 
-CURRENT_SCHEMA_VERSION = 7
+CURRENT_SCHEMA_VERSION = 8
 
 
 def now_ms() -> int:
@@ -124,6 +124,9 @@ def init_db():
         if version < 7:
             _apply_migration_v7(conn)
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (7, ?);", (now_ms(),))
+        if version < 8:
+            _apply_migration_v8(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (8, ?);", (now_ms(),))
 
 
 def _columns(conn, table):
@@ -669,5 +672,26 @@ def _apply_migration_v7(conn: sqlite3.Connection):
             failed_attempts INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_pairing_invites_status ON pairing_invites(status, expires_at);
+        """
+    )
+
+
+def _apply_migration_v8(conn: sqlite3.Connection):
+    """v8 (admin mode, 4.5.0): purely additive.
+
+    * account_sessions.admin_until: until when this owner session is in admin mode (0 = never).
+    * admin_codes: single-use admin codes printed on the server shell (`python -m app.admin_code create`).
+      Only their SHA-256 hash is stored.
+    Rollback: an older backend ignores the new column and table."""
+    _add_column(conn, "account_sessions", "admin_until INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS admin_codes (
+            code_hash TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used_at INTEGER,
+            used_by_session TEXT
+        );
         """
     )

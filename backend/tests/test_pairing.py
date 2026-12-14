@@ -72,6 +72,15 @@ def portal(client):
         yield c
 
 
+def admin_on(c, headers=None):
+    """Turns admin mode on for this owner session with a fresh server admin code (4.5.0)."""
+    from app.admin_mode import issue_admin_code
+    with get_db() as conn:
+        code = issue_admin_code(conn)["code"]
+    r = c.post("/api/admin/elevate", headers=headers, json={"password": PASSWORD, "code": code})
+    assert r.status_code == 200 and r.json()["admin"], r.text
+
+
 def login(c, **extra):
     r = c.post("/api/account/login", json={"username": "owner", "password": PASSWORD, **extra}, headers={"Origin": ORIGIN})
     assert r.status_code == 200, r.text
@@ -251,7 +260,10 @@ def test_full_qr_pairing_lifecycle(portal, client):
     assert d["status"] == "restricted" and d["paired_via"] == "qr" and d["connectivity"] == "online"
     assert d["key"]["fingerprint"] == created["fingerprint"]
 
-    # Revocation needs an explicit confirmation, then the token stops working at once.
+    # Revocation needs admin mode and an explicit confirmation, then the token stops working at once.
+    r = portal.post(f"/api/portal/devices/{dev.device_id}/revoke", json={"confirm_device_id": dev.device_id})
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "admin_required"
+    admin_on(portal)
     assert portal.post(f"/api/portal/devices/{dev.device_id}/revoke", json={"confirm_device_id": "x"}).status_code == 422
     r = portal.post(f"/api/portal/devices/{dev.device_id}/revoke", json={"confirm_device_id": dev.device_id})
     assert r.status_code == 200 and r.json()["status"] == "revoked" and r.json()["revoked_at"]
@@ -458,7 +470,8 @@ def test_launcher_approves_with_device_bound_owner_session(portal, client, make_
     assert any(d["device_id"] == dev.device_id for d in client.get("/api/portal/devices", headers=hdr).json())
     # Revoking the phone ends its owner session too.
     login(portal)
-    portal.post(f"/api/portal/devices/{phone_id}/revoke", json={"confirm_device_id": phone_id})
+    admin_on(portal)
+    assert portal.post(f"/api/portal/devices/{phone_id}/revoke", json={"confirm_device_id": phone_id}).status_code == 200
     assert client.get("/api/portal/devices", headers=hdr).status_code == 401
 
 

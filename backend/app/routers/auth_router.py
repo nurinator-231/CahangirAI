@@ -247,6 +247,7 @@ def capabilities(device_id: str = Depends(verify_device_token)):
             "pairing_codes": True,
             "qr_pairing": True,
             "pairing_invites": True,
+            "admin_mode": True,
             "owner_account": owner,
             "idempotency_keys": True,
             "smart_schedule": True,

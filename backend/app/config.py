@@ -13,7 +13,7 @@ DB_PATH = os.environ.get("CAHANGIR_DB_PATH", str(DATA_DIR / "cahangir.db"))
 HOST = os.environ.get("CAHANGIR_HOST", "0.0.0.0")
 PORT = int(os.environ.get("CAHANGIR_PORT", "8000"))
 LOG_LEVEL = os.environ.get("CAHANGIR_LOG_LEVEL", "INFO")
-APP_VERSION = "4.4.0"
+APP_VERSION = "4.5.0"
 
 # CORS: native clients (Android/Kotlin, Windows/Rust) do not need CORS at all.
 # Only enable explicit origins if a browser-based client is ever used.
@@ -49,6 +49,10 @@ SESSION_IDLE_S = _int_env("CAHANGIR_SESSION_IDLE_MINUTES", 30, 5, 24 * 60) * 60
 SESSION_ABSOLUTE_S = _int_env("CAHANGIR_SESSION_MAX_HOURS", 12, 1, 24 * 30) * 3600
 # Owner session for a native client (launcher approving a device): short, kept in memory only.
 DEVICE_OWNER_SESSION_S = _int_env("CAHANGIR_DEVICE_OWNER_SESSION_MINUTES", 10, 1, 60) * 60
+# Admin mode (4.5.0): an owner session that has just proved it is really the owner (password + authenticator code,
+# recovery code or a single-use admin code printed on the server shell). Only admin mode may revoke or remove devices.
+ADMIN_MODE_S = _int_env("CAHANGIR_ADMIN_MODE_MINUTES", 5, 1, 30) * 60
+ADMIN_CODE_TTL_S = _int_env("CAHANGIR_ADMIN_CODE_MINUTES", 10, 1, 60) * 60
 PAIRING_TTL_S = _int_env("CAHANGIR_PAIRING_TTL_S", 120, 30, 900)
 # After approval, the device has this long to collect its credential.
 PAIRING_CLAIM_TTL_S = _int_env("CAHANGIR_PAIRING_CLAIM_TTL_S", 300, 60, 1800)

@@ -226,7 +226,7 @@ def test_v5_to_v6_migration_is_additive(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "DB_PATH", db)
     monkeypatch.setattr(database, "BACKUP_DIR", bk)
     database.init_db()
-    assert len(list(bk.glob("pre_migration_v5_to_v7_*.db"))) == 1
+    assert len(list(bk.glob(f"pre_migration_v5_to_v{database.CURRENT_SCHEMA_VERSION}_*.db"))) == 1
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
     assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == database.CURRENT_SCHEMA_VERSION

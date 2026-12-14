@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from app.backup import AutoBackup
 from app.config import APP_VERSION, CORS_ORIGINS, HOST, LOG_LEVEL, PORT, PORTAL_ORIGINS
 from app.database import init_db
-from app.routers import account_router, ai_router, auth_router, health_router, intelligence_router, pairing_router, portal_router, smart_router, sync_router
+from app.routers import account_router, admin_router, ai_router, auth_router, health_router, intelligence_router, pairing_router, portal_router, smart_router, sync_router
 from app.routers.entity_router import build_router, reminders_extras
 
 logging.basicConfig(
@@ -96,6 +96,7 @@ app.include_router(account_router.router)
 app.include_router(pairing_router.router)
 app.include_router(pairing_router.key_router)
 app.include_router(portal_router.router)
+app.include_router(admin_router.router)
 app.include_router(intelligence_router.assistant)
 app.include_router(intelligence_router.planning)
 app.include_router(intelligence_router.learning)

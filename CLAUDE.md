@@ -22,6 +22,10 @@ Tests: `cd backend && python -m pytest -q tests`; `TZ=Asia/Baku node --test shar
   `{"detail":{"error":...}}` + `X-Cahangir-Error`; device scopes are enforced (`require_scope`), NULL = legacy full access.
   The portal is a separate repo (`cahangir-pairing-portal`); its e2e tests start this backend.
 
+- Admin mode (4.5.0 / schema 8, branch `feature/admin-device-removal`, NOT deployed, NOT merged; docs/PAIRING.md §3b):
+  revoking or removing a device needs an owner session in admin mode (password + server admin code from
+  `python -m app.admin_code create`, or TOTP/recovery code when 2FA is on); a device never removes itself there.
+
 Known gaps: the Windows app ignores reminder ownership; Google Calendar/Gmail and server speech-to-text are prepared
 (mapping, encrypted token store, engine registry) but have no network code or endpoint; `/api/capabilities` reports them false.
 

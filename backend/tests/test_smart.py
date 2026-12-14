@@ -259,7 +259,7 @@ def test_v6_to_v7_migration_is_additive(tmp_path, monkeypatch):
     init_db()
     c = sqlite3.connect(path)
     c.row_factory = sqlite3.Row
-    assert c.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 7
+    assert c.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] >= 7  # later migrations run too
     t = dict(c.execute("SELECT * FROM tasks WHERE id='t1'").fetchone())
     assert t["title"] == "Essay" and t["goal_id"] is None and t["server_rev"] == 7
     for table in ("goals", "smart_phrases", "smart_archive"):

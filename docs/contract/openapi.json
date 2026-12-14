@@ -42,6 +42,60 @@
     "title": "AccountStatus",
     "type": "object"
    },
+   "AdminStatus": {
+    "properties": {
+     "accepted_proofs": {
+      "description": "Second proofs this server accepts right now: admin_code, totp, recovery_code",
+      "items": {
+       "type": "string"
+      },
+      "title": "Accepted Proofs",
+      "type": "array"
+     },
+     "admin": {
+      "title": "Admin",
+      "type": "boolean"
+     },
+     "admin_until": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Admin Until"
+     },
+     "mfa_enabled": {
+      "title": "Mfa Enabled",
+      "type": "boolean"
+     },
+     "mode_minutes": {
+      "title": "Mode Minutes",
+      "type": "integer"
+     },
+     "this_device": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "This Device"
+     }
+    },
+    "required": [
+     "admin",
+     "mode_minutes",
+     "mfa_enabled",
+     "accepted_proofs"
+    ],
+    "title": "AdminStatus",
+    "type": "object"
+   },
    "ApproveRequest": {
     "properties": {
      "device_name": {
@@ -790,6 +844,29 @@
      "device_id"
     ],
     "title": "DeviceRevokeRequest",
+    "type": "object"
+   },
+   "ElevateRequest": {
+    "properties": {
+     "code": {
+      "description": "Authenticator code, recovery code, or a server admin code",
+      "maxLength": 40,
+      "minLength": 1,
+      "title": "Code",
+      "type": "string"
+     },
+     "password": {
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Password",
+      "type": "string"
+     }
+    },
+    "required": [
+     "password",
+     "code"
+    ],
+    "title": "ElevateRequest",
     "type": "object"
    },
    "EventsResponse": {
@@ -2249,6 +2326,55 @@
     "title": "RegistryDevice",
     "type": "object"
    },
+   "RemoveRequest": {
+    "properties": {
+     "confirm_device_id": {
+      "description": "Must repeat the device id (explicit confirmation)",
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Confirm Device Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "confirm_device_id"
+    ],
+    "title": "RemoveRequest",
+    "type": "object"
+   },
+   "RemoveResponse": {
+    "properties": {
+     "device_id": {
+      "title": "Device Id",
+      "type": "string"
+     },
+     "device_name": {
+      "title": "Device Name",
+      "type": "string"
+     },
+     "reminders_released": {
+      "title": "Reminders Released",
+      "type": "integer"
+     },
+     "removed": {
+      "title": "Removed",
+      "type": "boolean"
+     },
+     "revoked_now": {
+      "title": "Revoked Now",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "removed",
+     "device_id",
+     "device_name",
+     "revoked_now",
+     "reminders_released"
+    ],
+    "title": "RemoveResponse",
+    "type": "object"
+   },
    "RenameRequest": {
     "properties": {
      "device_name": {
@@ -2941,7 +3067,7 @@
  "info": {
   "description": "Central memory, planner data, synchronization and free-tier AI routing for Cahangir.",
   "title": "Cahangir Central Memory & Sync API",
-  "version": "4.4.0"
+  "version": "4.5.0"
  },
  "openapi": "3.1.0",
  "paths": {
@@ -4065,6 +4191,361 @@
     "summary": "Status",
     "tags": [
      "Owner account"
+    ]
+   }
+  },
+  "/api/admin/devices/{device_id}/remove": {
+   "post": {
+    "description": "Removes a device from the registry. A device that still works is revoked first (token and key stop at once,\nowner sessions bound to it end, the P2P mesh key rotates, its reminders are released). Adding it again needs a\nnew, approved pairing. The security log keeps the record.",
+    "operationId": "remove_device_api_admin_devices__device_id__remove_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device_id",
+      "required": true,
+      "schema": {
+       "title": "Device Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RemoveRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RemoveResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Remove Device",
+    "tags": [
+     "Admin mode"
+    ]
+   }
+  },
+  "/api/admin/elevate": {
+   "post": {
+    "description": "Turns admin mode on for this owner session: the password again plus an admin code from the server shell\n(`python -m app.admin_code create`), or, when 2FA is on, the authenticator code or a recovery code.",
+    "operationId": "elevate_api_admin_elevate_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ElevateRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminStatus"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Elevate",
+    "tags": [
+     "Admin mode"
+    ]
+   }
+  },
+  "/api/admin/exit": {
+   "post": {
+    "operationId": "exit_admin_api_admin_exit_post",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminStatus"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Exit Admin",
+    "tags": [
+     "Admin mode"
+    ]
+   }
+  },
+  "/api/admin/status": {
+   "get": {
+    "operationId": "status_api_admin_status_get",
+    "parameters": [
+     {
+      "in": "header",
+      "name": "authorization",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Authorization"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-owner-session",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Owner-Session"
+      }
+     },
+     {
+      "in": "header",
+      "name": "x-csrf-token",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Csrf-Token"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AdminStatus"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Status",
+    "tags": [
+     "Admin mode"
     ]
    }
   },
@@ -9815,7 +10296,7 @@
   },
   "/api/portal/devices/{device_id}/revoke": {
    "post": {
-    "description": "Revokes the device: its token and key stop working at once, the P2P mesh key rotates and its\nreminders are released. Re-adding it needs a new, approved pairing.",
+    "description": "Revokes the device: its token and key stop working at once, the P2P mesh key rotates and its\nreminders are released. Re-adding it needs a new, approved pairing. Needs admin mode (4.5.0); the device\nmaking the request cannot revoke itself here (it unpairs itself instead).",
     "operationId": "revoke_api_portal_devices__device_id__revoke_post",
     "parameters": [
      {

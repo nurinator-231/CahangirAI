@@ -1,5 +1,5 @@
 """Owner-facing device registry: overview, device list and details, rename, scope changes, revocation and
-recent pairing requests. Every endpoint needs an owner session (portal cookie or device-bound owner
+recent pairing requests. Revocation needs admin mode (app/admin_mode.py). Every endpoint needs an owner session (portal cookie or device-bound owner
 session). All numbers come from the database; nothing is estimated or invented."""
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from app import audit
+from app.admin_mode import admin_session
 from app.auth import ALL_SCOPES, parse_scopes
 from app.database import get_db, now_ms
 from app.owner_auth import OwnerContext, error, owner_session
@@ -181,11 +182,15 @@ def set_scopes(device_id: str, req: ScopesRequest, owner: OwnerContext = Depends
 
 
 @router.post("/devices/{device_id}/revoke", response_model=RegistryDevice)
-def revoke(device_id: str, req: RevokeRequest, owner: OwnerContext = Depends(owner_session)):
+def revoke(device_id: str, req: RevokeRequest, owner: OwnerContext = Depends(admin_session)):
     """Revokes the device: its token and key stop working at once, the P2P mesh key rotates and its
-    reminders are released. Re-adding it needs a new, approved pairing."""
+    reminders are released. Re-adding it needs a new, approved pairing. Needs admin mode (4.5.0); the device
+    making the request cannot revoke itself here (it unpairs itself instead)."""
+    from app.routers.admin_router import refuse_own_device
+
     if req.confirm_device_id != device_id:
         raise error(422, "confirmation_mismatch", "The confirmation does not match this device.")
+    refuse_own_device(owner, device_id)
     now = now_ms()
     with get_db() as conn:
         d = _get(conn, device_id)
