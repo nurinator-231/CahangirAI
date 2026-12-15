@@ -606,7 +606,7 @@
    * ------------------------------------------------------------------ */
   var ACTIVITY_KINDS = [
     { kind: 'call', re: /\bzeng\w* (?:et|ed|vur|ele)|\bcall\b/, minutes: 15, from: '09:00', to: '21:00', days: null, outside: false, az: 'Zəng', en: 'Call' },
-    { kind: 'barber', re: /berber|serti?ras|\bsac\w* (?:kesdir|qirxdir|duzeltdir)|haircut|barber/, minutes: 45, from: '10:00', to: '19:00', days: null, outside: true, az: 'Bərbər', en: 'Barber' },
+    { kind: 'barber', re: /berber|serti?ras|\bsac\w* (?:kesdir|qirxdir|duzeltdir|vurdur)|haircut|barber/, minutes: 45, from: '10:00', to: '19:00', days: null, outside: true, az: 'Bərbər', en: 'Barber' },
     { kind: 'doctor', re: /hekim|stomatoloq|poliklinika|xestexana|klinika|\bdoctor|dentist|clinic/, minutes: 60, from: '09:00', to: '17:00', days: [1, 2, 3, 4, 5, 6], outside: true, az: 'Həkim', en: 'Doctor' },
     { kind: 'office', re: /\bbank|\bpoct|asan xidmet|notarius|post office|notary/, minutes: 45, from: '09:30', to: '17:30', days: [1, 2, 3, 4, 5, 6], outside: true, az: 'İdarə', en: 'Office' },
     { kind: 'shopping', re: /\bmarket(?!inq|ing)|magaza|bazarliq|alis-?veris|aptek|\bshop(?:ping)?\b|grocer|pharmacy/, minutes: 40, from: '09:00', to: '21:00', days: null, outside: true, az: 'Alış-veriş', en: 'Shopping' },

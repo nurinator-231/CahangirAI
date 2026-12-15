@@ -12,7 +12,7 @@ from app.intelligence.common.normalization import fold
 # (kind, pattern on folded text, usual minutes, from, to, weekdays (Python weekday(), None = every day), done outside)
 ACTIVITY_KINDS = (
     ("call", r"\bzeng\w* (?:et|ed|vur|ele)|\bcall\b", 15, "09:00", "21:00", None, False),
-    ("barber", r"berber|serti?ras|\bsac\w* (?:kesdir|qirxdir|duzeltdir)|haircut|barber", 45, "10:00", "19:00", None, True),
+    ("barber", r"berber|serti?ras|\bsac\w* (?:kesdir|qirxdir|duzeltdir|vurdur)|haircut|barber", 45, "10:00", "19:00", None, True),
     ("doctor", r"hekim|stomatoloq|poliklinika|xestexana|klinika|\bdoctor|dentist|clinic", 60, "09:00", "17:00", (0, 1, 2, 3, 4, 5), True),
     ("office", r"\bbank|\bpoct|asan xidmet|notarius|post office|notary", 45, "09:30", "17:30", (0, 1, 2, 3, 4, 5), True),
     ("shopping", r"\bmarket(?!inq|ing)|magaza|bazarliq|alis-?veris|aptek|\bshop(?:ping)?\b|grocer|pharmacy", 40, "09:00", "21:00", None, True),

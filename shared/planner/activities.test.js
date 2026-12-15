@@ -135,3 +135,16 @@ test('tasks with no kind and no time rules are scheduled exactly as before', () 
   const r = P.schedule({ tasks, events: [], blocks: [], now: NOW, lang: 'az' });
   assert.equal(r.add[0].start_at, at(14, 9));
 });
+
+test('the real case from the phone: imported "Bərbərə get, saç vurdur" for today at 16:55 lands in opening hours, not 19:20-20:05', () => {
+  const now = new Date(2026, 11, 13, 16, 55).getTime();
+  const d = (h, m = 0) => new Date(2026, 11, 13, h, m).getTime();
+  const t = { id: 'tsk', title: 'Bərbərə get, saç vurdur', status: 'todo', priority: 'medium', estimated_minutes: 45, deadline: d(23, 59), category: 'personal' };
+  const free = P.plan({ tasks: [t], events: [], blocks: [], now, lang: 'az' });
+  assert.equal(free.add[0].start_at, d(17));
+  assert.equal(free.add[0].end_at, d(17, 45));
+  // Busy until 18:30: no barber time is left today, so Cahangir says so instead of planning it at 19:20.
+  const busy = P.plan({ tasks: [t], events: [{ id: 'E', title: 'Dərs', start_at: d(17), end_at: d(18, 30), confirmed: 1 }], blocks: [], now, lang: 'az' });
+  assert.equal(busy.add.length, 0);
+  assert.equal(busy.conflicts.find((c) => c.task_id === 'tsk').type, 'deadline_at_risk');
+});
