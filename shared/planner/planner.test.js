@@ -280,7 +280,7 @@ test('agenda, week overview, views', () => {
 });
 
 test('reminders: multiple deadline reminders, block and event reminders with stable ids', () => {
-  const t = base().tasks[0];
+  const t = { ...base().tasks[0], deadline: at(17, 18) }; // a deadline with a time of day
   const rs = P.deadlineReminders(t, NOW);
   assert.deepEqual(rs.map(r => r.due), [t.deadline - 24 * HOUR, t.deadline - 2 * HOUR]);
   assert.equal(rs[0].id, 'rem_dl_T1_24h');

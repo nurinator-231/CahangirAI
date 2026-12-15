@@ -361,5 +361,79 @@
    ],
    "expected": []
   }
+ ],
+ "activities": [
+  {
+   "title": "Bərbərə getmək",
+   "kind": "barber"
+  },
+  {
+   "title": "berbere getmek",
+   "kind": "barber"
+  },
+  {
+   "title": "Saç kəsdirmək",
+   "kind": "barber"
+  },
+  {
+   "title": "Haircut",
+   "kind": "barber"
+  },
+  {
+   "title": "Anama zəng et",
+   "kind": "call"
+  },
+  {
+   "title": "Həkimə zəng etmək",
+   "kind": "call"
+  },
+  {
+   "title": "Stomatoloqa getmək",
+   "kind": "doctor"
+  },
+  {
+   "title": "ASAN xidmətə getmək",
+   "kind": "office"
+  },
+  {
+   "title": "Banka getmək",
+   "kind": "office"
+  },
+  {
+   "title": "Poçtdan bağlamanı götürmək",
+   "kind": "office"
+  },
+  {
+   "title": "Marketdən çörək almaq",
+   "kind": "shopping"
+  },
+  {
+   "title": "Aptekdən dərman almaq",
+   "kind": "shopping"
+  },
+  {
+   "title": "Zala getmək",
+   "kind": "sport"
+  },
+  {
+   "title": "İdman",
+   "kind": "sport"
+  },
+  {
+   "title": "Marketinq tapşırığı",
+   "kind": null
+  },
+  {
+   "title": "Asan məsələləri həll etmək",
+   "kind": null
+  },
+  {
+   "title": "Fizika imtahanına hazırlıq",
+   "kind": null
+  },
+  {
+   "title": "Xətti cəbr ev işi",
+   "kind": null
+  }
  ]
 }

@@ -596,6 +596,114 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * What an item is in real life (activity kind) and when it can happen.
+   * A barber, a doctor or a bank only works in its usual opening hours, a call
+   * is not made at night, and an errand given only a day ("barber tomorrow") is
+   * done on that day, in the daytime, never at 23:59. Titles are matched after
+   * Azerbaijani folding (ə->e, ş->s, ...), so text typed without Azerbaijani
+   * letters works too. Mirrors backend app/intelligence/smart/activities.py
+   * (fixture: fixtures/smart.json "activities").
+   * ------------------------------------------------------------------ */
+  var ACTIVITY_KINDS = [
+    { kind: 'call', re: /\bzeng\w* (?:et|ed|vur|ele)|\bcall\b/, minutes: 15, from: '09:00', to: '21:00', days: null, outside: false, az: 'Zəng', en: 'Call' },
+    { kind: 'barber', re: /berber|serti?ras|\bsac\w* (?:kesdir|qirxdir|duzeltdir)|haircut|barber/, minutes: 45, from: '10:00', to: '19:00', days: null, outside: true, az: 'Bərbər', en: 'Barber' },
+    { kind: 'doctor', re: /hekim|stomatoloq|poliklinika|xestexana|klinika|\bdoctor|dentist|clinic/, minutes: 60, from: '09:00', to: '17:00', days: [1, 2, 3, 4, 5, 6], outside: true, az: 'Həkim', en: 'Doctor' },
+    { kind: 'office', re: /\bbank|\bpoct|asan xidmet|notarius|post office|notary/, minutes: 45, from: '09:30', to: '17:30', days: [1, 2, 3, 4, 5, 6], outside: true, az: 'İdarə', en: 'Office' },
+    { kind: 'shopping', re: /\bmarket(?!inq|ing)|magaza|bazarliq|alis-?veris|aptek|\bshop(?:ping)?\b|grocer|pharmacy/, minutes: 40, from: '09:00', to: '21:00', days: null, outside: true, az: 'Alış-veriş', en: 'Shopping' },
+    { kind: 'sport', re: /idman|\bzal(?:a|da)?\b|qacis|uzguculuk|\bgym\b|workout|\brunning\b|\bswim/, minutes: 60, from: '07:00', to: '21:00', days: null, outside: true, az: 'İdman', en: 'Sport' }
+  ];
+  var PREFERRED_WINDOWS = { morning: ['06:00', '12:00'], afternoon: ['12:00', '17:00'], evening: ['17:00', '22:00'] };
+  function activityOf(title) {
+    var s = foldAz(title);
+    for (var i = 0; i < ACTIVITY_KINDS.length; i++) if (ACTIVITY_KINDS[i].re.test(s)) return ACTIVITY_KINDS[i];
+    return null;
+  }
+  /** Plain description of a title's activity kind (or null): {kind, minutes, from, to, days, outside}. */
+  function activityKind(title) {
+    var k = activityOf(title);
+    return k ? { kind: k.kind, minutes: k.minutes, from: k.from, to: k.to, days: k.days, outside: k.outside } : null;
+  }
+  /** A deadline stored as 23:59 local means "that day" (no time was given). */
+  function isDayOnly(ms) {
+    if (ms == null) return false;
+    var d = new Date(ms);
+    return d.getHours() === 23 && d.getMinutes() === 59;
+  }
+  function minuteOf(str) { var x = hm(str); return x[0] * 60 + x[1]; }
+  /**
+   * The usual minute of the day the user does this kind of thing (or this subject), from history
+   * entries carrying start_minute (finished sessions and past events). Needs 2+ samples; the
+   * median of the last 10, rounded to 15 minutes. Returns {minute, samples} or null.
+   */
+  function learnedTimeFor(history, t, kind) {
+    kind = kind === undefined ? activityOf(t.title) : kind;
+    var subj = kind ? '' : subjectKey(t.title);
+    if (!kind && !subj) return null;
+    var mins = (history || []).filter(function (h) {
+      if (!h || h.start_minute == null || h.start_minute < 0) return false;
+      if (kind) { var hk = activityOf(h.title || ''); return !!hk && hk.kind === kind.kind; }
+      // A lesson on the calendar is not when the user studies that subject: subjects learn from sessions only.
+      return !h.from_event && (h.subject || subjectKey(h.title)) === subj;
+    }).slice(-10).map(function (h) { return h.start_minute; }).sort(function (a, b) { return a - b; });
+    if (mins.length < 2) return null;
+    var median = mins.length % 2 ? mins[(mins.length - 1) / 2] : (mins[mins.length / 2 - 1] + mins[mins.length / 2]) / 2;
+    return { minute: Math.round(median / 15) * 15, samples: mins.length };
+  }
+  /**
+   * When a task may happen: {from, to} minutes of the day (null = any time of the waking day),
+   * days (getDay() numbers or null), notBefore (ms), preferMinute (soft preferred start) and the
+   * reasons behind them. Sources: the activity kind, task.preferred_time ('morning' | 'afternoon' |
+   * 'evening' | 'HH:MM'), task.earliest_start, prefs.homeBy (+ prefs.travelMinutes, default 30) for
+   * things done outside, and the learned usual time.
+   */
+  function timeRules(t, history, prefs, lang) {
+    var en = lang === 'en', kind = activityOf(t.title), r = { from: null, to: null, days: null, notBefore: 0, preferMinute: null, notes: [] };
+    if (kind) {
+      r.from = minuteOf(kind.from); r.to = minuteOf(kind.to); r.days = kind.days;
+      r.notes.push(en ? kind.en + ': usually possible ' + kind.from + '–' + kind.to : kind.az + ': adətən ' + kind.from + '–' + kind.to + ' arası mümkündür');
+      if (kind.outside && prefs && prefs.homeBy) {
+        var back = minuteOf(prefs.homeBy) - (prefs.travelMinutes != null ? prefs.travelMinutes : 30);
+        if (back > r.from) r.to = Math.min(r.to, back);
+      }
+    }
+    var pt = t.preferred_time ? String(t.preferred_time) : '';
+    if (PREFERRED_WINDOWS[pt]) {
+      var pf = minuteOf(PREFERRED_WINDOWS[pt][0]), pto = minuteOf(PREFERRED_WINDOWS[pt][1]);
+      var lo = Math.max(r.from != null ? r.from : 0, pf), hi = Math.min(r.to != null ? r.to : 24 * 60, pto);
+      if (hi - lo >= 15) { r.from = lo; r.to = hi; r.notes.push(en ? 'you asked for the ' + pt : ({ morning: 'səhər', afternoon: 'günorta', evening: 'axşam' })[pt] + ' istədin'); }
+    } else if (/^\d{1,2}:\d{2}$/.test(pt)) {
+      r.preferMinute = minuteOf(pt);
+    }
+    if (r.preferMinute == null) {
+      var lt = learnedTimeFor(history, t, kind);
+      if (lt) { r.preferMinute = lt.minute; r.learned = lt; }
+    }
+    if (r.preferMinute != null && ((r.from != null && r.preferMinute < r.from) || (r.to != null && r.preferMinute >= r.to))) { r.preferMinute = null; r.learned = null; }
+    if (r.learned) r.notes.push(en ? 'you usually do it at ' + pad(Math.floor(r.preferMinute / 60)) + ':' + pad(r.preferMinute % 60) : 'adətən ' + pad(Math.floor(r.preferMinute / 60)) + ':' + pad(r.preferMinute % 60) + '-da edirsən');
+    if (t.earliest_start) r.notBefore = t.earliest_start;
+    // "Barber tomorrow" (a day, no time): done on that day, not earlier.
+    if (kind && isDayOnly(t.deadline)) {
+      r.notBefore = Math.max(r.notBefore, sod(t.deadline));
+      r.notes.push(en ? 'on the day you named' : 'dediyin gündə');
+    }
+    return r;
+  }
+  /** Free intervals limited to the task's allowed hours and days. */
+  function clipFree(free, r) {
+    if (r.from == null && r.to == null && !r.days) return free;
+    var lo = r.from != null ? r.from : 0, hi = r.to != null ? r.to : 24 * 60, out = [];
+    free.forEach(function (f) {
+      for (var day = sod(f.start); day < f.end; day = addDays(day, 1)) {
+        if (r.days && r.days.indexOf(new Date(day).getDay()) < 0) continue;
+        var s = Math.max(f.start, atTime(day, Math.floor(lo / 60), lo % 60));
+        var e = Math.min(f.end, atTime(day, Math.floor(hi / 60), hi % 60));
+        if (e - s >= MIN) out.push({ start: s, end: e });
+      }
+    });
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ *
    * Scheduling engine
    * ------------------------------------------------------------------ */
   function isOpenTask(t) { return t && !t.deleted && t.status !== 'done' && t.status !== 'cancelled'; }
@@ -746,7 +854,9 @@
             : '"' + t.title + '" "' + blockedBy.title + '" tapşırığını gözləyir, o isə hələ planlaşdırılmayıb.' });
         return;
       }
-      var tStart = Math.max(start, depEnd ? ceilTo(depEnd + prefs.breakMinutes * MIN, prefs.granularityMinutes) : 0, notBefore[t.id] || 0);
+      var rules = timeRules(t, input.history, prefs, lang);
+      var tStart = Math.max(start, depEnd ? ceilTo(depEnd + prefs.breakMinutes * MIN, prefs.granularityMinutes) : 0, notBefore[t.id] || 0,
+        rules.notBefore ? ceilTo(rules.notBefore, prefs.granularityMinutes) : 0);
       var deep = !!t._deep;
       var overdue = t.deadline != null && t.deadline <= nowMs;
       var limit = (t.deadline != null && !allowLate[t.id] && !overdue) ? Math.min(t.deadline, horizonEnd) : horizonEnd;
@@ -768,7 +878,7 @@
         return l;
       };
       while (remaining > 0 && guard++ < 500) {
-        var free = freeIntervals(busy, tStart, limit, prefs);
+        var free = clipFree(freeIntervals(busy, tStart, limit, prefs), rules);
         var placed = false;
         for (var k = 0; k < free.length; k++) {
           var f = free[k], bs = f.start, len = fitMinutes(f, bs);
@@ -786,6 +896,15 @@
               }
             }
           }
+          // The time the user asked for or usually picks, when it is free on that day (soft).
+          if (rules.preferMinute != null) {
+            var dayP = sod(bs), want = atTime(dayP, Math.floor(rules.preferMinute / 60), rules.preferMinute % 60);
+            if (bs < want) for (var k3 = k; k3 < free.length && sod(free[k3].start) === dayP; k3++) {
+              if (free[k3].end <= want) continue;
+              var c3 = Math.max(free[k3].start, want), l3 = fitMinutes(free[k3], c3);
+              if (l3 >= Math.min(len, remaining)) { bs = c3; len = l3; break; }
+            }
+          }
           var be = bs + len * MIN;
           var blk = { id: blockId(t.id, bs), task_id: t.id, start_at: bs, end_at: be, status: 'confirmed', locked: 0, reason: '' };
           placedBlocks.push(blk);
@@ -801,7 +920,7 @@
         if (!placed) break;
       }
       placedBlocks.forEach(function (b, idx) {
-        b.reason = explain(t, b, idx, placedBlocks.length, occ, nowMs, prefs, lang, overdue);
+        b.reason = explain(t, b, idx, placedBlocks.length, occ, nowMs, prefs, lang, overdue) + (rules.notes.length ? '; ' + rules.notes.join('; ') : '');
         explanations[b.id] = b.reason;
         add.push(b);
       });
@@ -897,7 +1016,10 @@
     });
     (data.tasks || []).forEach(function (t) {
       if (!t.deleted && t.deadline != null && t.deadline >= d0 && t.deadline < d1)
-        items.push({ type: 'deadline', start: t.deadline, end: t.deadline, title: t.title, id: t.id, done: t.status === 'done', priority: t.priority });
+        items.push(isDayOnly(t.deadline)
+          // Only a day was given: shown with the day's all-day items, never as an appointment at 23:59.
+          ? { type: 'deadline', start: t.deadline, end: t.deadline, title: t.title, id: t.id, done: t.status === 'done', priority: t.priority, all_day: true, day_only: true }
+          : { type: 'deadline', start: t.deadline, end: t.deadline, title: t.title, id: t.id, done: t.status === 'done', priority: t.priority });
     });
     (data.reminders || []).forEach(function (r) {
       var at = r.snooze || r.due;
@@ -955,6 +1077,17 @@
     prefs = Object.assign({}, DEFAULT_PREFS, prefs || {});
     if (!task || task.deadline == null || !isOpenTask(task)) return [];
     var en = (lang || 'az') === 'en';
+    if (isDayOnly(task.deadline)) {
+      // Only a day was given: remind the evening before and in the morning of that day (same ids as the hourly ones).
+      var day = sod(task.deadline), win = windowFor(day, prefs), prev = windowFor(addDays(day, -1), prefs);
+      var morning = win ? atTime(day, win[0][0], win[0][1]) : atTime(day, 8, 0);
+      var evening = atTime(addDays(day, -1), 20, 0);
+      if (prev) evening = Math.min(evening, atTime(addDays(day, -1), prev[1][0], prev[1][1]) - HOUR);
+      return [
+        { id: 'rem_dl_' + safeId(task.id) + '_24h', kind: 'deadline', task_id: task.id, due: evening, done: 0, timer: 0, repeat: null, text: (en ? 'Tomorrow: ' : 'Sabah: ') + task.title },
+        { id: 'rem_dl_' + safeId(task.id) + '_2h', kind: 'deadline', task_id: task.id, due: morning, done: 0, timer: 0, repeat: null, text: (en ? 'Today: ' : 'Bu gün: ') + task.title }
+      ].filter(function (r) { return r.due > nowMs; });
+    }
     return prefs.deadlineReminderHours.map(function (h) {
       return { id: 'rem_dl_' + safeId(task.id) + '_' + h + 'h', kind: 'deadline', task_id: task.id, due: task.deadline - h * HOUR, done: 0, timer: 0, repeat: null,
         text: (en ? 'Deadline in ' + h + ' h: ' : 'Son tarixə ' + h + ' saat qalıb: ') + task.title };
@@ -1155,6 +1288,14 @@
     if (subs.length && subs.length === (t.subtasks || []).length) {
       var sum = subs.reduce(function (a, x) { return a + x.estimated_minutes; }, 0);
       return { minutes: sum, min: roundTo(sum * 0.8, 5), max: roundTo(sum * 1.4, 5), confidence: 0.6, source: 'subtasks' };
+    }
+    var kind = activityOf(t.title);
+    if (kind) {
+      // A known kind of errand has a usual length (barber 45 min); the user's own history for it wins.
+      var km = kind.minutes, ksrc = 'kind', kconf = 0.55;
+      if (learned && learned.level === 'subject') { km *= learned.ratio; ksrc = 'learned'; kconf = round2(0.6 + Math.min(0.25, learned.samples * 0.03)); }
+      km = roundTo(Math.max(10, km), 5);
+      return { minutes: km, min: roundTo(km * 0.7, 5), max: roundTo(km * 1.5, 5), confidence: kconf, source: ksrc, kind: kind.kind };
     }
     var level = (difficulty || classifyDifficulty(t, history)).level;
     var m = (CATEGORY_BASE_MINUTES[t.category] || 45) * DIFFICULTY_FACTOR[level];
@@ -1475,7 +1616,9 @@
     // Smart schedule (same rules as backend app/intelligence/smart)
     foldAz: foldAz, subjectKey: subjectKey, learnedRatioFor: learnedRatioFor, goalScore: goalScore, suggestFreeTime: suggestFreeTime,
     priorityScore: priorityScore, explainPriority: explainPriority, decompose: decompose, analyzeTask: analyzeTask,
-    evaluate: evaluate, capacityReport: capacityReport, plan: plan, replan: replan, detectIntent: detectIntent
+    evaluate: evaluate, capacityReport: capacityReport, plan: plan, replan: replan, detectIntent: detectIntent,
+    // What an item is and when it can happen
+    activityKind: activityKind, isDayOnly: isDayOnly, learnedTimeFor: learnedTimeFor, timeRules: timeRules
   };
   // Always register the global (WebView / bundled builds) and export for CommonJS (tests).
   root.CahangirPlanner = api;
