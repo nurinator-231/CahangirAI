@@ -26,8 +26,10 @@ Tests: `cd backend && python -m pytest -q tests`; `TZ=Asia/Baku node --test shar
   revoking or removing a device needs an owner session in admin mode (password + server admin code from
   `python -m app.admin_code create`, or TOTP/recovery code when 2FA is on); a device never removes itself there.
 
-Known gaps: the Windows app ignores reminder ownership; Google Calendar/Gmail and server speech-to-text are prepared
-(mapping, encrypted token store, engine registry) but have no network code or endpoint; `/api/capabilities` reports them false.
+Known gaps: the Windows app ignores reminder ownership; server speech-to-text is prepared (engine registry) but has no
+network code. Google Calendar/Gmail (branch `feature/google-integration`, NOT deployed, NOT merged; `docs/GOOGLE.md`):
+read-only, the owner's own Desktop OAuth client, `python -m app.google_connect connect` over an SSH tunnel, tokens
+encrypted with `CAHANGIR_INTEGRATION_KEY`, calendar mirrored by `gcal:<id>`, Gmail only as Sources review items.
 
 Intelligence (4.3.0 / schema 6, branch `claude/elegant-cori-kp5wrs`, NOT deployed; `docs/RELEASE_4.3.0.md`,
 audit `docs/MASTER_DIRECTIVE_AUDIT.md`):
