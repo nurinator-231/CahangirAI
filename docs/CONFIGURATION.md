@@ -21,6 +21,9 @@ Loaded by systemd (`EnvironmentFile=`). Owned by root, mode 600. **Never commit 
 | `CAHANGIR_SYNC_PAGE_LIMIT` | `2000` | Max rows per sync response page. |
 | `CAHANGIR_DATA_DIR`, `CAHANGIR_BACKUP_DIR`, `CAHANGIR_DB_PATH` | `./data`, `./backups`, `data/cahangir.db` | Paths. |
 | `CAHANGIR_LOG_LEVEL` | `INFO` | Log level. |
+| `CAHANGIR_GOOGLE_CLIENT_ID` / `_CLIENT_SECRET` | *(empty = Google off)* | Your own Desktop-app OAuth client. See [GOOGLE.md](GOOGLE.md). |
+| `CAHANGIR_INTEGRATION_KEY` | *(empty)* | Fernet key that encrypts the Google tokens in the database. |
+| `CAHANGIR_GOOGLE_SYNC_MINUTES` | `15` | Background Google sync interval (min 5). |
 
 After editing: `sudo systemctl restart cahangir-backend`.
 

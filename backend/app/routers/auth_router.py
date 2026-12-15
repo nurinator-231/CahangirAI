@@ -227,14 +227,16 @@ def whoami(device_id: str = Depends(verify_device_token)):
 
 @devices_router.get("/capabilities", response_model=CapabilitiesResponse)
 def capabilities(device_id: str = Depends(verify_device_token)):
-    """Feature flags reflect what is implemented and configured on this server. Google,
-    Gmail, Calendar, audio upload and speech-to-text do not exist in this backend yet."""
+    """Feature flags reflect what is implemented and configured on this server. Google flags are true only
+    when an OAuth client is set up and the owner has connected Google (read-only). Audio upload and
+    speech-to-text do not exist in this backend yet."""
     from app.ai.router import get_router
 
     ai = any(p["available"] for p in get_router().status())
     with get_db() as conn:
         ver = schema_version(conn)
         owner = conn.execute("SELECT COUNT(*) FROM accounts;").fetchone()[0] > 0
+        google = {r[0] for r in conn.execute("SELECT provider FROM integration_state WHERE status='connected' AND token_cipher IS NOT NULL;")}
     return CapabilitiesResponse(
         api_contract=API_CONTRACT_VERSION,
         sync_protocol=SYNC_PROTOCOL_VERSION,
@@ -253,9 +255,9 @@ def capabilities(device_id: str = Depends(verify_device_token)):
             "smart_schedule": True,
             "ai_chat": ai,
             "ai_parse": ai,
-            "google_oauth": False,
-            "gmail": False,
-            "google_calendar": False,
+            "google_oauth": bool(google),
+            "gmail": "gmail" in google,
+            "google_calendar": "google_calendar" in google,
             "audio_upload": False,
             "speech_to_text": False,
         },

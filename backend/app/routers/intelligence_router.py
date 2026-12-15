@@ -354,3 +354,17 @@ def engines_status(device_id: str = Depends(_scoped)):
         "ai": {"models": registry(), "routes": [route(t) for t in TASKS]},
         "integrations": integrations,
     }
+
+
+@engines.post("/integrations/google/sync")
+def google_sync_now(device_id: str = Depends(_scoped)):
+    """Sync Google Calendar and Gmail now (read-only). Connecting and disconnecting are done on the server
+    shell (python -m app.google_connect), never from a device."""
+    from app.intelligence.integrations import google_oauth, google_sync
+    try:
+        with get_db() as conn:
+            return {"result": google_sync.sync_all(conn)}
+    except google_oauth.NotConfigured:
+        raise HTTPException(status_code=409, detail="Google bu serverdə qurulmayıb.")
+    except google_oauth.NotConnected:
+        raise HTTPException(status_code=409, detail="Google qoşulu deyil.")

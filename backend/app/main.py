@@ -17,6 +17,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("cahangir.backend")
 _autobackup = AutoBackup()
+_google_sync = None
 
 
 @asynccontextmanager
@@ -24,9 +25,15 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing Cahangir SQLite database (migrations run with a pre-migration backup)...")
     init_db()
     _autobackup.start()
+    global _google_sync
+    from app.intelligence.integrations.google_sync import SyncLoop
+    _google_sync = SyncLoop()
+    _google_sync.start()
     logger.info("Cahangir backend %s ready on %s:%s", APP_VERSION, HOST, PORT)
     yield
     _autobackup.stop()
+    if _google_sync:
+        _google_sync.stop()
     logger.info("Cahangir backend shutting down cleanly.")
 
 
