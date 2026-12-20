@@ -472,7 +472,8 @@ class CommandService:
         return None, None, None
 
     def _conflicts(self, entity: str, row: dict):
-        if entity != "events" or row.get("recurrence"):
+        # A weekly lesson or event is checked on its first day too: two things are never at the same time.
+        if entity != "events":
             return []
         start = int(row["start_at"])
         end = int(row.get("end_at") or start + 3600_000)

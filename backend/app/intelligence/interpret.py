@@ -8,7 +8,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
-from app.intelligence.classification.intents import EVENT_WORDS, LESSON_WORDS, Intent, classify
+from app.intelligence.classification.intents import EVENT_WORDS, HOLIDAY_NAMES, LESSON_WORDS, Intent, classify
 from app.intelligence.common.confidence import Field, State, missing
 from app.intelligence.common.normalization import Normalized, az_capitalize, fold, normalize
 from app.intelligence.extraction.titles import birthday_person, clean_title
@@ -195,7 +195,7 @@ def interpret(text: str, now: datetime, force_intent: Optional[Intent] = None) -
         d.fields["date"] = _date_field(first_date)
         if len(on_dates) > 1 and on_dates[1].value:
             d.fields["end_date"] = Field.of(on_dates[1].value.isoformat(), State.HIGH, on_dates[1].evidence)
-        if re.search(r"\b(resmi|dovlet|official|public)\b", f):
+        if re.search(r"\b(resmi|dovlet|official|public)\b", f) or re.search(HOLIDAY_NAMES, f):
             d.fields["kind"] = Field.of("official", State.CONFIRMED)
     elif intent in (Intent.QUERY_FREE_TIME, Intent.QUERY_PLAN):
         if first_date and first_date.kind == "range":

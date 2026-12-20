@@ -42,10 +42,17 @@ class Rule:
 
 EVENT_WORDS = r"gorus|gorush|toplanti|iclas|randevu|qebul|konfrans|tedbir|seminar|webinar|muhazire|imtahan|mesgele|zeng|meeting|appointment|interview|conference|call\b|exam|lecture|dinner|nahar|sam yemeyi|konsert|oyun|mac\b"
 LESSON_WORDS = r"ders|mesgele|muhazire|leksiya|seminar|laboratoriya|lab\b|lesson|class|lecture"
+# Names of public holidays (folded): "Novruz 20 mart" is a holiday even without the word "bayram". Weaker than "bayram"
+# itself, so "Novruz konserti saat 19:00" stays an event and "Yeni il üçün hədiyyə almaq lazımdır" stays a task.
+HOLIDAY_NAMES = (r"\bnovruz|\byeni il\b|\byeni ili\b|\bqurban\b|\bramazan\b|\bmusteqillik gunu|\bqelebe gunu|\bzefer gunu|\bkonstitusiya gunu"
+                 r"|\brespublika gunu|\bmilli dircelis|\bsilahli quvveler gunu|\bdovlet bayragi gunu|\bhemreylik gunu|\bqadinlar gunu"
+                 r"|\bmilli qurtulus|\bsehidler gunu|\bmilad\b|\bchristmas|\bnew year")
+HOLIDAY_WORDS = r"\bbayram|\btetil\b|\btetildir|\bqeyri-?is gunu|\bholiday|\bistirahet gunu"
 
 RULES: List[Rule] = [
     Rule(Intent.CREATE_BIRTHDAY, r"\bad gun|\bdogum gun|\bbirthday", 5),
-    Rule(Intent.CREATE_HOLIDAY, r"\bbayram|\btetil\b|\btetildir|\bqeyri-?is gunu|\bholiday|\bistirahet gunu", 4),
+    Rule(Intent.CREATE_HOLIDAY, HOLIDAY_WORDS, 4),
+    Rule(Intent.CREATE_HOLIDAY, HOLIDAY_NAMES, 3),
     Rule(Intent.CREATE_REMINDER, r"xatirlat|yada sal|yadima sal|yadimdan cixmasin|remind", 4),
     Rule(Intent.QUERY_FREE_TIME, r"bos vaxt|azad vaxt|free time|bosam(?:\s?mi)?\b|bos oldugum|ne qeder vaxtim", 5),
     Rule(Intent.QUERY_PLAN, r"\bplan(?:im|imi|imda|imiz|i)?\b.*\b(goster|nedir|ne var|var\b|de\b|soyle)|(?:planimda|cedvelimde) ne var|\bne var\b|what'?s (?:on|my)|show (?:my )?plan|\bgundem", 3),
@@ -96,6 +103,9 @@ def classify(folded: str, has_time: bool, has_date: bool, has_recurrence: bool, 
     if scores.get(Intent.POSTPONE.value) or scores.get(Intent.MOVE_EVENT.value) or scores.get(Intent.COMPLETE_TASK.value) or scores.get(Intent.DELETE.value):
         for k in (Intent.CREATE_EVENT.value, Intent.CREATE_TASK.value, Intent.CREATE_SCHEDULE.value, Intent.QUERY_PLAN.value):
             scores.pop(k, None)
+    if scores.get(Intent.CREATE_TASK.value) and scores.get(Intent.CREATE_HOLIDAY.value) and not re.search(HOLIDAY_WORDS, text):
+        # Work around a holiday ("Yeni il üçün hədiyyə almaq lazımdır") is a task; only the holiday itself is a holiday.
+        scores.pop(Intent.CREATE_HOLIDAY.value, None)
     if scores.get(Intent.REPLAN.value):
         scores.pop(Intent.QUERY_PLAN.value, None)
     if not scores:

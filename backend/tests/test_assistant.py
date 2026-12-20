@@ -144,6 +144,18 @@ def test_holiday_info_only(svc):
     assert av.free_minutes == 14 * 60
 
 
+def test_holiday_by_name_without_the_word_bayram(svc):
+    """Public holidays are known by name (2026-12-20): they go to Holidays, as official ones."""
+    r = svc("Novruz 20 mart")
+    assert r["status"] == "executed" and r["entity"] == "holidays", r
+    assert row("holidays", r["id"])["kind"] == "official"
+
+
+def test_work_for_a_holiday_is_not_a_holiday(svc):
+    r = svc("Yeni il üçün hədiyyə almaq lazımdır")
+    assert r.get("intent") != "create_holiday", r
+
+
 def test_free_time_query_uses_intervals(svc):
     day = date(2026, 12, 15)
     with get_db() as conn:
