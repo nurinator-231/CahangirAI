@@ -43,3 +43,8 @@ adds `account_sessions.admin_until` and the `admin_codes` table only; no new pac
 sync; then 4.5.0 on the same files: old tokens and data kept, admin code from the CLI, admin mode, removal, own-device refusal).
 After the deploy, an admin code is made on the server with `python -m app.admin_code create` (same environment as
 `python -m app.pairing create`).
+
+`4.5.1/` (prepared 2026-12-20): production 4.5.0 → 4.5.1, code only (schema stays 8, no new packages): the smart
+planner (what an item is and when it can happen), holidays known by name, weekly events checked for clashes. Same flow
+as `4.5.0/`: `prepare.sh` → `deploy.sh` (read-only checks, then `YES`) → `rollback.sh <TS>`. Backend 253 tests and the
+planner's 87 tests passed.
