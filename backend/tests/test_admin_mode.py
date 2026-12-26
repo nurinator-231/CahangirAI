@@ -230,13 +230,13 @@ def test_v7_to_v8_migration_is_additive(tmp_path, monkeypatch):
     with get_db() as conn:  # simulate a v7 database: drop what v8 added
         conn.execute("DROP TABLE admin_codes;")
         conn.execute("ALTER TABLE account_sessions DROP COLUMN admin_until;")
-        conn.execute("DELETE FROM schema_version WHERE version = 8;")
+        conn.execute("DELETE FROM schema_version WHERE version >= 8;")
         conn.execute("INSERT INTO account_sessions (session_id, token_hash, account_id, kind, created_at, last_used_at, expires_at, "
                      "idle_timeout_ms, ip, user_agent, mfa) VALUES ('s1', 'h', 'owner', 'device', 1, 1, 2, 1, '', '', 0);")
     init_db()
     c = sqlite3.connect(path)
     c.row_factory = sqlite3.Row
-    assert c.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 8
+    assert c.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == database.CURRENT_SCHEMA_VERSION
     assert c.execute("SELECT admin_until FROM account_sessions WHERE session_id = 's1'").fetchone()[0] == 0
     assert c.execute("SELECT COUNT(*) FROM admin_codes").fetchone()[0] == 0
     c.close()

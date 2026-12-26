@@ -42,6 +42,7 @@ SEARCH_COLUMNS = {
     "birthdays": ["person", "notes", "relationship"],
     "holidays": ["title", "notes"],
     "schedules": ["title", "notes"],
+    "calendar_notes": ["title", "note"],
 }
 
 

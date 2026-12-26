@@ -48,3 +48,10 @@ After the deploy, an admin code is made on the server with `python -m app.admin_
 planner (what an item is and when it can happen), holidays known by name, weekly events checked for clashes. Same flow
 as `4.5.0/`: `prepare.sh` → `deploy.sh` (read-only checks, then `YES`) → `rollback.sh <TS>`. Backend 253 tests and the
 planner's 87 tests passed.
+
+Schema 9, notes on calendar items (branch `claude/calendar-notes`, 2026-12-26, **not deployed, no deploy scripts yet**):
+adds the synced `calendar_notes` table, its CRUD at `/api/calendar/notes` and `GET /api/calendar/notes/export` (every note
+in one text file). Additive, no new packages. Before a release: run the whole test suite, regenerate
+`docs/contract/openapi.json` (`CAHANGIR_UPDATE_OPENAPI=1`, `test_openapi_snapshot_matches` fails until then), rehearse 8 → 9
+on a copy and make `prepare/deploy/rollback` scripts with a new version. Only the three tests in
+`tests/test_calendar_notes.py` that need no web packages ran on the machine that wrote it (export, normalize, 8 → 9).

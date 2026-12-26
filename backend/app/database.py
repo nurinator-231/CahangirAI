@@ -10,7 +10,7 @@ from app.config import BACKUP_DIR, DB_PATH
 
 logger = logging.getLogger("cahangir.db")
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 
 def now_ms() -> int:
@@ -127,6 +127,9 @@ def init_db():
         if version < 8:
             _apply_migration_v8(conn)
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (8, ?);", (now_ms(),))
+        if version < 9:
+            _apply_migration_v9(conn)
+            conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (9, ?);", (now_ms(),))
 
 
 def _columns(conn, table):
@@ -695,3 +698,16 @@ def _apply_migration_v8(conn: sqlite3.Connection):
         );
         """
     )
+
+
+def _apply_migration_v9(conn: sqlite3.Connection):
+    """v9 (notes on calendar items): purely additive, one new synced table (from entities.py).
+    Rollback: an older backend ignores the table; launchers then keep their notes on the phone."""
+    from app.entities import ENTITIES, create_table_sql
+
+    existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table';")}
+    if "calendar_notes" not in existing:
+        conn.execute(create_table_sql("calendar_notes", ENTITIES["calendar_notes"]))
+    _add_column(conn, "calendar_notes", "server_rev INTEGER NOT NULL DEFAULT 0")
+    _add_column(conn, "calendar_notes", "origin_device TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_calendar_notes_rev ON calendar_notes(server_rev);")

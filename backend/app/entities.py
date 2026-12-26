@@ -243,6 +243,23 @@ ENTITIES: Dict[str, EntitySpec] = {
             "notes": F("text", "", max_len=4000),
         },
     ),
+    "calendar_notes": EntitySpec(
+        # Schema v9: what the user thinks of one item in the calendar ("səhv vaxtdadır", "uyğun deyil"), written in the
+        # launcher and read when the next week is planned (GET /api/calendar/notes/export). The item's name and time are
+        # copied, so the note still makes sense after the item moved or was deleted.
+        id_prefix="cnt",
+        fields={
+            "user_id": F("text", "default"),
+            "item_entity": F("text", "", max_len=50),
+            "item_id": F("text", "", max_len=100),
+            "title": F("text", "", max_len=500),
+            "start_at": F("int", 0),
+            "end_at": F("int", None, nullable=True),
+            "all_day": F("flag", 0),
+            "kind": F("text", "", max_len=30),
+            "note": F("text", "", max_len=1000),
+        },
+    ),
     "clipboard_items": EntitySpec(
         id_prefix="clp",
         fields={

@@ -24,7 +24,7 @@
     {"id": "unpair", "method": "POST", "path": "/api/auth/unpair", "auth": "device", "request": [], "response": ["success", "device_id", "reminders_released"], "errors": {"401": "unknown", "403": "revoked"}},
     {"id": "health", "method": "GET", "path": "/api/health", "auth": "none", "request": [], "response": ["status", "version", "schema_version"], "errors": {}},
     {"id": "sync", "method": "POST", "path": "/api/sync", "auth": "device",
-     "request": ["device_id", "since_rev", "tasks", "reminders", "events", "plan_blocks", "birthdays", "holidays", "schedules", "goals"],
+     "request": ["device_id", "since_rev", "tasks", "reminders", "events", "plan_blocks", "birthdays", "holidays", "schedules", "goals", "calendar_notes"],
      "response": ["success", "protocol", "server_rev", "server_timestamp", "has_more", "acks", "conflicts", "rejected", "delta"],
      "errors": {"401": "unknown", "403": "revoked", "413": "more than 5000 items: send in batches", "422": "invalid body"}},
     {"id": "devices", "method": "GET", "path": "/api/devices", "auth": "device", "request": [],
@@ -176,6 +176,8 @@
                   "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
     "goals": ["id", "title", "category", "weekly_minutes", "deadline", "priority", "active", "subject", "color", "notes",
               "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
+    "calendar_notes": ["id", "item_entity", "item_id", "title", "start_at", "end_at", "all_day", "kind", "note",
+                       "created_at", "updated_at", "deleted", "server_rev", "origin_device"],
     "memories": ["id", "category", "fact_text", "source", "created_at", "updated_at", "deleted", "server_rev"]
   },
   "sync_semantics": {

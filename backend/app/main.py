@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from app.backup import AutoBackup
 from app.config import APP_VERSION, CORS_ORIGINS, HOST, LOG_LEVEL, PORT, PORTAL_ORIGINS
 from app.database import init_db
-from app.routers import account_router, admin_router, ai_router, auth_router, health_router, intelligence_router, pairing_router, portal_router, smart_router, sync_router
+from app.routers import account_router, admin_router, ai_router, auth_router, health_router, intelligence_router, notes_router, pairing_router, portal_router, smart_router, sync_router
 from app.routers.entity_router import build_router, reminders_extras
 
 logging.basicConfig(
@@ -116,6 +116,9 @@ app.include_router(build_router("birthdays", "/api/birthdays", "Reminders: Birth
 app.include_router(build_router("holidays", "/api/holidays", "Reminders: Holidays", order_by="start_date ASC"))
 app.include_router(build_router("schedules", "/api/schedules", "Reminders: Schedules (timetables)", order_by="updated_at DESC"))
 app.include_router(build_router("goals", "/api/goals", "Smart schedule: Goals", order_by="created_at ASC"))
+# Before the CRUD router: "export" must not be read as a note id.
+app.include_router(notes_router.router)
+app.include_router(build_router("calendar_notes", "/api/calendar/notes", "Calendar: Notes on items", order_by="start_at ASC"))
 app.include_router(build_router("clipboard_items", "/api/clipboard", "Universal clipboard", order_by="created_at DESC"))
 
 
